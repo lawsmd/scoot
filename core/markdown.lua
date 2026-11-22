@@ -19,6 +19,8 @@
 --                                   atlas markup; colors = { strong, dim },
 --                                   each a six digit hex string
 --   Markdown.RemoveLine(text, index) the text without that line
+--   Markdown.SetChecked(text, index, checked) the text with that line's
+--                                   box written "[x]" or "[ ]"
 --   Markdown.ListPrefix(line)       the marker that continues a list after
 --                                   this line, and whether the line holds
 --                                   nothing but its marker
@@ -59,12 +61,26 @@ function Markdown.Lines(text)
     return lines
 end
 
+local function join(lines)
+    -- Kept off addon.DebugShowWindow: the joined string is the note's text, not a dump.
+    return table.concat(lines, "\n")
+end
+
 function Markdown.RemoveLine(text, index)
     local lines = Markdown.Lines(text)
     if not lines[index] then return text end
     table.remove(lines, index)
-    -- Kept off addon.DebugShowWindow: the joined string is the note's text, not a dump.
-    return table.concat(lines, "\n")
+    return join(lines)
+end
+
+function Markdown.SetChecked(text, index, checked)
+    local lines = Markdown.Lines(text)
+    local line = lines[index]
+    if not line then return text end
+    local lead, rest = line:match("^(%s*[%-%*]?%s*)%[[ xX]?%](.*)$")
+    if not lead then return text end
+    lines[index] = lead .. (checked and "[x]" or "[ ]") .. rest
+    return join(lines)
 end
 
 local function indentOf(lead)

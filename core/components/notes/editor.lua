@@ -4,7 +4,8 @@
 -- The pencil hides the rows and shows the note's raw markdown in an edit box
 -- at the note's full width. An edit box draws all its text in one font, so
 -- nothing renders while the player types; the check mark the pencil turns
--- into, or Escape, saves the text and draws the note again.
+-- into, Escape, or a click outside the note saves the text and draws the
+-- note again.
 --
 -- Enter repeats a list marker on the new line ("- ", "[ ] ", the next
 -- number), and Enter on a line that holds only its marker clears the marker.
@@ -21,6 +22,7 @@ local MIN_HEIGHT = 48
 local PLACEHOLDER = "# Title\n- a bullet\n[ ] a task"
 
 local editingShell
+local outsideClick     -- the GLOBAL_MOUSE_DOWN handle while a note is edited
 
 -- The marker for the line the cursor just opened, when the player pressed
 -- Enter at the end of a list line.
@@ -129,6 +131,13 @@ function N.BeginEdit(shell)
 
     shell._editing = true
     editingShell = shell
+    -- A press anywhere outside the note saves it. GLOBAL_MOUSE_DOWN fires
+    -- before the press reaches a frame, so another note's pencil still opens
+    -- that note after this one closes.
+    if outsideClick then outsideClick:Off() end
+    outsideClick = addon.Events.On("Notes:Editor", "GLOBAL_MOUSE_DOWN", function()
+        if editingShell and not editingShell:IsMouseOver() then N.EndEdit(editingShell) end
+    end)
     if shell._rows then shell._rows:HideFrom(1) end
     shell._body:EnableMouse(true)
     shell._body:Show()
@@ -161,7 +170,13 @@ function N.EndEdit(shell, discard)
     local record = shell._record
 
     shell._editing = false
-    if editingShell == shell then editingShell = nil end
+    if editingShell == shell then
+        editingShell = nil
+        if outsideClick then
+            outsideClick:Off()
+            outsideClick = nil
+        end
+    end
 
     if box then
         if not discard and record then

@@ -92,6 +92,14 @@ function N.HeaderColor()
     return Color(db and db.headerColor, 0.1, 1.0, 0.1)
 end
 
+--- The title's color: titleColor when a look sets one, else the header color.
+function N.TitleColor()
+    local db = N.DB()
+    local value = db and db.titleColor
+    if type(value) == "table" then return Color(value, 1, 1, 1) end
+    return N.HeaderColor()
+end
+
 function N.BodyColor()
     local db = N.DB()
     return Color(db and db.bodyColor, 1, 1, 1)
@@ -196,6 +204,7 @@ local function MakeDraggable(region, shell)
     region:SetScript("OnDragStart", function() StartDrag(shell) end)
     region:SetScript("OnDragStop", function() StopDrag(shell) end)
 end
+N.MakeDraggable = MakeDraggable
 
 --------------------------------------------------------------------------------
 -- Shells
@@ -449,7 +458,7 @@ function N.Render(shell)
 
     local face, size, style = N.TitleFont()
     addon.ApplyFontStyle(shell._title, face, math.max(TITLE_MIN_SIZE, size - TITLE_SHRINK), style)
-    shell._title:SetTextColor(N.HeaderColor())
+    shell._title:SetTextColor(N.TitleColor())
     shell._title:SetText(titleText)
 
     SetAtlasFrom(shell._editBtn._tex, shell._editing and DONE_ATLAS or PENCIL_ATLAS)
@@ -599,6 +608,8 @@ addon:RegisterComponentInitializer(function(self)
             scale       = { type = "addon", default = 1.0 },
             headerColor = { type = "addon", default = { 0.1, 1.0, 0.1, 1 } },
             bodyColor   = { type = "addon", default = { 1, 1, 1, 1 } },
+            -- The title's color; false draws the title in the header color.
+            titleColor  = { type = "addon", default = false },
             -- True once the player has made a note.
             created     = { type = "addon", default = false },
             -- The id the next note takes, for a host that counts in settings.

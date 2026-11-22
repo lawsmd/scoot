@@ -5,8 +5,10 @@
 -- a number, a checkbox, a quote bar. Rows come from an indexed pool on the
 -- shell and are placed top to bottom by measured height.
 --
--- A checkbox is a button. A click on it outside editing mode removes its
--- line from the note.
+-- A checkbox is a button. Outside editing mode a click on an open box writes
+-- "[x]" into its line, and the line stays, dim and struck through. A click
+-- anywhere on a struck line removes it from the note. A FontString draws no
+-- strikethrough, so the strike is a one pixel texture per wrapped line.
 --------------------------------------------------------------------------------
 
 local _, addon = ...
@@ -24,11 +26,12 @@ local NUMBER_GAP = 4
 local QUOTE_BAR = 2
 local QUOTE_TEXT_X = 9
 local RULE_HEIGHT = 9
-local CHECK_DELAY = 0.3      -- a checked line stays this long before it goes
 local DIM = 0.6
+local HOVER_COLOR = { 1, 0.15, 0.15, 0.25 }   -- the struck row under the mouse: a click removes it
 
 local BOX_TEXTURE = "Interface\\Buttons\\UI-CheckBox-Up"
 local CHECK_TEXTURE = "Interface\\Buttons\\UI-CheckBox-Check"
+local HIGHLIGHT_TEXTURE = "Interface\\Buttons\\UI-CheckBox-Highlight"
 
 local function Hex(r, g, b)
     return string.format("%02x%02x%02x", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5),
@@ -64,14 +67,34 @@ local function CreateRow(_, shell)
     local box = CreateFrame("Button", nil, row)
     box:SetSize(BOX_SIZE, BOX_SIZE)
     box:SetNormalTexture(BOX_TEXTURE)
+    box:SetHighlightTexture(HIGHLIGHT_TEXTURE, "ADD")
     local check = box:CreateTexture(nil, "OVERLAY")
     check:SetTexture(CHECK_TEXTURE)
     check:SetAllPoints(box)
     box.check = check
     box:SetScript("OnClick", function()
-        if row.line then N.CheckOff(shell, row) end
+        if not row.line then return end
+        if row.checked then N.RemoveLine(shell, row) else N.CheckOn(shell, row) end
     end)
     row.box = box
+
+    -- A struck line takes a click across its whole row. The box stands above
+    -- it. A drag from here still moves the note.
+    local hit = CreateFrame("Button", nil, row)
+    hit:SetAllPoints(row)
+    hit:SetFrameLevel(box:GetFrameLevel() - 1)
+    hit:RegisterForClicks("LeftButtonUp")
+    local glow = hit:CreateTexture(nil, "HIGHLIGHT")
+    glow:SetAllPoints(hit)
+    glow:SetColorTexture(unpack(HOVER_COLOR))
+    hit:SetScript("OnClick", function()
+        if row.line and row.checked then N.RemoveLine(shell, row) end
+    end)
+    N.MakeDraggable(hit, shell)
+    hit:Hide()
+    row.hit = hit
+
+    row.strikes = {}
 
     return row
 end
@@ -102,16 +125,21 @@ function N.RenderRows(shell)
         local row = rows:Get(count, shell)
         row.block = block
         row.line = nil
+        row.checked = nil
         row:SetAlpha(1)
         row.marker:Hide()
         row.bullet:Hide()
         row.bar:Hide()
         row.rule:Hide()
         row.box:Hide()
+        row.hit:Hide()
         row.text:Show()
         row.text:SetAlpha(1)
 
         local kind = block.kind
+        -- A box with nothing after it draws as an empty line.
+        if kind == "task" and not (block.text or ""):find("%S") then kind = "blank" end
+        row.kind = kind
         local indent = (block.indent or 0) * INDENT
         row.textX = 0
         row.lineHeight = bodySize
@@ -142,13 +170,17 @@ function N.RenderRows(shell)
             row.textX = indent + math.ceil(row.marker:GetStringWidth() or 0) + NUMBER_GAP
         elseif kind == "task" then
             row.line = block.line
+            row.checked = block.checked
             row.box:ClearAllPoints()
             row.box:SetPoint("TOPLEFT", row, "TOPLEFT", indent - 2, math.floor((BOX_SIZE - bodySize) / 2))
             row.box.check:SetShown(block.checked)
             row.box:EnableMouse(true)
             row.box:Show()
             row.textX = indent + BOX_TEXT_X
-            if block.checked then row.text:SetAlpha(DIM) end
+            if block.checked then
+                row.text:SetAlpha(DIM)
+                row.hit:Show()
+            end
         elseif kind == "quote" then
             row.bar:SetColorTexture(br, bg, bb, 0.5)
             row.bar:ClearAllPoints()
@@ -179,6 +211,41 @@ function N.RenderRows(shell)
     shell._rowCount = count
 end
 
+-- One strike through the middle of each wrapped line of a checked row. The
+-- client gives no line's own width, so every line but the last spans the
+-- text's width and the last takes what is left of the one-line width.
+local function LayoutStrikes(row, struck)
+    local strikes = row.strikes
+    local lines = struck and math.max(1, row.text:GetNumLines() or 1) or 0
+    if lines > 0 then
+        local wrap = row.text:GetWidth() or 0
+        local natural = row.text.GetUnboundedStringWidth and row.text:GetUnboundedStringWidth()
+            or row.text:GetStringWidth() or 0
+        local lineHeight = (row.text:GetStringHeight() or row.lineHeight) / lines
+        local r, g, b, a = row.text:GetTextColor()
+        for index = 1, lines do
+            local strike = strikes[index]
+            if not strike then
+                strike = row:CreateTexture(nil, "OVERLAY", nil, 1)
+                strike:SetHeight(1)
+                strikes[index] = strike
+            end
+            local length = wrap
+            if index == lines then
+                length = math.min(wrap, math.max(8, natural - wrap * (lines - 1)))
+            end
+            if lines == 1 then length = math.min(wrap, natural) end
+            strike:SetColorTexture(r, g, b, (a or 1) * DIM)
+            strike:ClearAllPoints()
+            strike:SetPoint("TOPLEFT", row.text, "TOPLEFT", 0,
+                -math.floor((index - 0.5) * lineHeight + 0.5))
+            strike:SetWidth(math.max(1, math.floor(length + 0.5)))
+            strike:Show()
+        end
+    end
+    for index = lines + 1, #strikes do strikes[index]:Hide() end
+end
+
 --- Sizes and places the rows. Returns the body's width and height; a note
 --- with no rows returns 0, 0.
 function N.LayoutRows(shell)
@@ -202,7 +269,7 @@ function N.LayoutRows(shell)
     local y = 0
     for index = 1, count do
         local row = rows:Get(index, shell)
-        local kind = row.block.kind
+        local kind = row.kind
         local height
         if kind == "rule" then
             height = RULE_HEIGHT
@@ -218,6 +285,7 @@ function N.LayoutRows(shell)
         row:SetSize(width, height)
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", shell._body, "TOPLEFT", 0, -y)
+        LayoutStrikes(row, kind == "task" and row.checked)
         y = y + height
     end
 
@@ -225,26 +293,36 @@ function N.LayoutRows(shell)
     return width, y
 end
 
---- A click on a checkbox: the box shows its check, the line dims, and a
---- moment later the line leaves the note.
-function N.CheckOff(shell, row)
+-- The row's line as it stands in the note's text, or nil when the text has
+-- moved under it.
+local function CurrentLine(shell, row)
     local record = shell._record
-    local lineIndex = row.line
-    if not record or not lineIndex or shell._editing then return end
-    local expected = addon.Markdown.Lines(record.text)[lineIndex]
-    if not expected then return end
+    if not record or not row.line or shell._editing then return nil end
+    local lines = addon.Markdown.Lines(record.text)
+    local block = row.block
+    local line = lines[row.line]
+    if not line or not block then return nil end
+    local parsed = addon.Markdown.Parse(line)[1]
+    if not parsed or parsed.kind ~= "task" or parsed.text ~= block.text then return nil end
+    return record
+end
 
-    row.box.check:Show()
-    row.box:EnableMouse(false)
-    row:SetAlpha(DIM)
+local function Save(shell, record, text)
+    record.text = text
+    if addon.NotesHost then addon.NotesHost.Commit() end
+    N.Render(shell)
+end
 
-    C_Timer.After(CHECK_DELAY, function()
-        if shell._record ~= record or shell._editing then return end
-        local lines = addon.Markdown.Lines(record.text)
-        -- The text changed under the timer: leave it to the next draw.
-        if lines[lineIndex] ~= expected then return end
-        record.text = addon.Markdown.RemoveLine(record.text, lineIndex)
-        if addon.NotesHost then addon.NotesHost.Commit() end
-        N.Render(shell)
-    end)
+--- A click on an open box: the line is written checked and stays, struck.
+function N.CheckOn(shell, row)
+    local record = CurrentLine(shell, row)
+    if not record then return end
+    Save(shell, record, addon.Markdown.SetChecked(record.text, row.line, true))
+end
+
+--- A click on a struck line: the line leaves the note.
+function N.RemoveLine(shell, row)
+    local record = CurrentLine(shell, row)
+    if not record then return end
+    Save(shell, record, addon.Markdown.RemoveLine(record.text, row.line))
 end

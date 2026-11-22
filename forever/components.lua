@@ -198,8 +198,10 @@ local CAMELOT_LOOKS = {
     },
     -- The Notes windows take the meter's window: the rock, the title plate
     -- behind a note's title row and the bronze line, at the meter's opacities
-    -- (15 November 2026). The text stays the Tooltip's.
+    -- (15 November 2026). The text stays the Tooltip's; the title is white
+    -- (16 November 2026), with no control on the page yet.
     notes = {
+        titleColor = { 1, 1, 1, 1 },
         windowBackdropTexture = "rock",
         windowBackdropOpacity = 50,
         windowBorderStyle = "bronzeLine",
