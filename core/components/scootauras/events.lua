@@ -358,6 +358,15 @@ for _, event in ipairs(SAU_EVENTS) do
     addon.Events.On("ScootAuras", event, onAuraEvent)
 end
 
+-- A trainer taught a rank (or the book's ids moved some other way): the
+-- include sets now carry it, so re-point every live container whose filter
+-- key moved. AuraIds dropped the memo before this runs.
+addon.AuraIds.OnRanksChanged(function()
+    SAU.InvalidateSpellDescriptions()
+    if SAU.Missing then SAU.Missing.RefreshOverrideDependents() end
+    Engine.MarkStaleFilters("ranks")
+end)
+
 -- 2026-08-29: an in-combat dump caught an Only-in-Combat shell still hidden
 -- with every gate input reading true, so the combat edge cannot ride on the
 -- regen events alone. This poll re-asserts the gate four times a second;

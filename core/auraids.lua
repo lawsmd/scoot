@@ -91,6 +91,73 @@ function AuraIds.ExpandFromCDM(include, lookupSpellId)
     end
 end
 
+--------------------------------------------------------------------------------
+-- Spell ranks
+--------------------------------------------------------------------------------
+-- A client with spell ranks (Forever) teaches each rank under its own id, and
+-- the aura a rank applies carries that rank's id. A tracker stores the id it
+-- was picked with, so the expansion below adds every id the spellbook lists
+-- under the picked spell's name. The Cooldown Manager knows nothing of ranks.
+
+--- Every active, castable spell item in the player's spellbook, in book
+-- order, to fn(item). The General line only when `withGeneral`. Throws where
+-- the spellbook is absent or mid-load.
+function AuraIds.ForEachBookSpell(withGeneral, fn)
+    local book = C_SpellBook
+    local general = Enum.SpellBookSkillLineIndex and Enum.SpellBookSkillLineIndex.General or 1
+    local bank = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or 0
+    local spell = Enum.SpellBookItemType and Enum.SpellBookItemType.Spell or 1
+    for line = 1, book.GetNumSpellBookSkillLines() do
+        local info = (withGeneral or line ~= general) and book.GetSpellBookSkillLineInfo(line) or nil
+        if info and not info.isGuild and not info.shouldHide and info.offSpecID == nil then
+            local first = (info.itemIndexOffset or 0) + 1
+            for slot = first, first + (info.numSpellBookItems or 0) - 1 do
+                local item = book.GetSpellBookItemInfo(slot, bank)
+                if item and item.itemType == spell and not item.isPassive and not item.isOffSpec
+                    and type(item.actionID) == "number" then
+                    fn(item)
+                end
+            end
+        end
+    end
+end
+
+-- Spell name -> the ids the spellbook lists under it, General included, in
+-- book order (lowest rank first). nil until first asked for and again after
+-- SPELLS_CHANGED. rankSignature is the sorted id list of the last good read.
+local rankMap = nil
+local rankSignature = nil
+
+local function RankMap()
+    if rankMap then return rankMap end
+    local map, all = {}, {}
+    local ok = pcall(AuraIds.ForEachBookSpell, true, function(item)
+        local name, id = item.name, item.actionID
+        if type(name) == "string" and not issecretvalue(name) then
+            local ids = map[name]
+            if not ids then ids = {}; map[name] = ids end
+            ids[#ids + 1] = id
+            all[#all + 1] = id
+        end
+    end)
+    -- A book read mid-load is not cached: the next ask tries again.
+    if not ok then return map end
+    table.sort(all)
+    rankMap = map
+    rankSignature = table.concat(all, ",")
+    return map
+end
+
+--- The ids the spellbook lists under this spell's name, lowest rank first,
+-- or nil. On a client with no ranks that is one id, usually `spellId` itself.
+-- Read-only.
+function AuraIds.RanksOf(spellId)
+    if type(spellId) ~= "number" or not (C_Spell and C_Spell.GetSpellName) then return nil end
+    local ok, name = pcall(C_Spell.GetSpellName, spellId)
+    if not ok or type(name) ~= "string" or issecretvalue(name) or name == "" then return nil end
+    return RankMap()[name]
+end
+
 -- The walk above is not cheap: no early return, every category, one
 -- GetCooldownViewerCooldownInfo per entry in each. It used to run once per
 -- container build. It now also answers "could the engine's filter match this
@@ -113,14 +180,16 @@ function AuraIds.GetVersion()
     return expansionVersion
 end
 
---- The memoised CDM alias set for one spell, as [spellId] = true. Read-only;
--- a caller that needs a table of its own goes through BuildIncludeSet.
+--- The memoised alias set for one spell, as [spellId] = true: its CDM
+-- aliases and every rank this character has. Read-only; a caller that needs a
+-- table of its own goes through BuildIncludeSet.
 function AuraIds.GetExpansion(spellId)
     if type(spellId) ~= "number" then return nil end
     local set = expansionCache[spellId]
     if set then return set end
     set = { [spellId] = true }
     pcall(AuraIds.ExpandFromCDM, set, spellId)
+    for _, id in ipairs(AuraIds.RanksOf(spellId) or {}) do set[id] = true end
     expansionCache[spellId] = set
     return set
 end
@@ -180,5 +249,35 @@ for _, event in ipairs({
 }) do
     addon.Events.On("AuraIds", event, onCatalogEvent)
 end
+
+-- SPELLS_CHANGED fires many times over a login and on a form change, and
+-- dropping the memo costs a CDM walk per spell on the next read. So the map
+-- is re-read one frame later and the memo dropped only when the set of book
+-- ids moved, which a trainer's new rank does. The signature is taken at the
+-- first event of a batch: a read between the event and the check would
+-- otherwise record the new set and hide the change.
+local rankListeners = {}
+local rankCheckPending = false
+local rankSignatureBefore = nil
+
+--- fn() runs after the memo is dropped because the spellbook's ids moved.
+function AuraIds.OnRanksChanged(fn)
+    rankListeners[#rankListeners + 1] = fn
+end
+
+addon.Events.On("AuraIdsRanks", "SPELLS_CHANGED", function()
+    rankMap = nil
+    if rankCheckPending then return end
+    rankCheckPending = true
+    rankSignatureBefore = rankSignature
+    C_Timer.After(0, function()
+        rankCheckPending = false
+        RankMap()
+        -- No good read yet: the next SPELLS_CHANGED tries again.
+        if rankMap == nil or rankSignature == rankSignatureBefore then return end
+        AuraIds.InvalidateIncludeSets()
+        for _, fn in ipairs(rankListeners) do pcall(fn) end
+    end)
+end)
 
 -- Defers FullPowerFrame reapplies to avoid taint during combat. The frame is
