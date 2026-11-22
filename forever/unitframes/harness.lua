@@ -176,6 +176,71 @@ regenActions.visibility = function(inst) Harness.UpdateVisibility(inst) end
 -- The secure click child
 --------------------------------------------------------------------------------
 
+-- The fallback unit menu. SECURE_ACTIONS.togglemenu (SecureTemplates.lua)
+-- picks a menu by what the unit is: the player, a vehicle, a pet, a player,
+-- or the current target. An NPC in targettarget is none of those, so the
+-- secure action opens nothing, and the restricted environment has no
+-- UnitIsUnit to route around it. This menu opens from addon code, so it
+-- carries only entries that are not protected: the unit's name and the raid
+-- target icons. Set Focus and the other protected entries stay with
+-- Blizzard's menus.
+local RAID_ICON_FILE = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
+
+-- A secret answer reads as no icon, which leaves every radio unchecked.
+local function raidTargetIndex(unit)
+    local ok, index = pcall(GetRaidTargetIndex, unit)
+    if not ok or issecretvalue(index) then return 0 end
+    return index or 0
+end
+
+local function addRaidTargetRadio(parent, unit, index)
+    local text = index > 0 and _G["RAID_TARGET_" .. index] or RAID_TARGET_NONE or "None"
+    local radio = parent:CreateRadio(text,
+        function() return raidTargetIndex(unit) == index end,
+        function()
+            SetRaidTargetIcon(unit, index)
+            return MenuResponse.Close
+        end)
+    -- Blizzard's layout (UnitPopupRaidTargetBaseMixin): the icon on the
+    -- right, the label ending at it, and a size given by hand because of it.
+    radio:AddInitializer(function(button)
+        local icon = button:AttachTexture()
+        icon:SetPoint("RIGHT")
+        icon:SetSize(16, 16)
+        if index > 0 then
+            icon:SetTexture(RAID_ICON_FILE)
+            icon:SetSpriteSheetCell(index, RAID_TARGET_TEXTURE_ROWS or 4, RAID_TARGET_TEXTURE_COLUMNS or 4)
+        else
+            icon:SetTexture("")
+        end
+        button.fontString:SetPoint("RIGHT", icon, "LEFT")
+        return button.fontString:GetUnboundedStringWidth() + 60, 20
+    end)
+end
+
+-- PostClick runs after the secure action. Blizzard's menu manager closes every
+-- open menu on the mouse-down, so a menu open at the release is the one
+-- togglemenu just opened. A right button bound to anything else (a click
+-- binding, a spell) is left alone.
+function Harness.OpenFallbackMenu(inst, click, button)
+    if not (MenuUtil and MenuUtil.CreateContextMenu and Menu and Menu.GetManager) then return end
+    if SecureButton_GetModifiedAttribute(click, "type", button) ~= "togglemenu" then return end
+    if Menu.GetManager():IsAnyMenuOpen() then return end
+    local unit = inst.unit
+    if not UnitExists(unit) then return end
+    MenuUtil.CreateContextMenu(click, function(_, root)
+        local name = UnitName(unit)
+        if type(name) == "string" and not issecretvalue(name) then
+            root:CreateTitle(name)
+        end
+        local icons = root:CreateButton(RAID_TARGET_ICON or "Raid Target Icon")
+        for index = 8, 1, -1 do
+            addRaidTargetRadio(icons, unit, index)
+        end
+        addRaidTargetRadio(icons, unit, 0)
+    end)
+end
+
 -- Click-enabled and motion-disabled, so a click targets the unit while hover
 -- falls through to whatever sits under the frame. No mouse button is written
 -- here beyond the two Blizzard's own loader sets, so the player's click
@@ -199,8 +264,15 @@ function Harness.ApplyClickAttributes(inst)
         click:SetAttribute("unit", inst.unit)
     end
     -- togglemenu resolves the right unit menu on its own and opens it, so no
-    -- menu-function attribute is needed.
+    -- menu-function attribute is needed. For a unit it cannot place it opens
+    -- nothing, and the PostClick hook below opens the fallback instead.
     click:SetAttribute("*type2", "togglemenu")
+    if not inst.menuFallbackHooked then
+        inst.menuFallbackHooked = true
+        click:HookScript("PostClick", function(self, button)
+            Harness.OpenFallbackMenu(inst, self, button)
+        end)
+    end
     -- *type1 = "target" is the value the 12.0.7 guard in SecureUnitButton_OnClick
     -- refuses while a modifier is held; Small Fixes routes a modified left click
     -- through a delegate. No-op unless the player turned a modifier on.

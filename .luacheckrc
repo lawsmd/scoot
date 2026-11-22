@@ -110,6 +110,14 @@ read_globals = {
     "GetCreatureDifficultyColor",
     "GetRaidTargetIndex",
     "SetRaidTargetIconTexture",
+    -- The fallback unit menu (forever/unitframes/harness.lua).
+    "SetRaidTargetIcon",
+    "SecureButton_GetModifiedAttribute",
+    "MenuResponse",
+    "RAID_TARGET_ICON",
+    "RAID_TARGET_NONE",
+    "RAID_TARGET_TEXTURE_ROWS",
+    "RAID_TARGET_TEXTURE_COLUMNS",
     "GetPetHappiness",
     -- The pet happiness face and its tooltip (forever/unitframes/pet.lua).
     "C_PetInfo",
