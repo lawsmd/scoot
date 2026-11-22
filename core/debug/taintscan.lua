@@ -457,6 +457,104 @@ addon.Events.On("taintscan", "ADDON_ACTION_BLOCKED", function(_, blamed, action)
     if #blockedPins > BLOCKED_KEPT then table.remove(blockedPins, 1) end
 end)
 
+-- The panel manager's slots. FramePositionDelegate:ShowUIPanel reads all five
+-- before it places a panel, so a slot last written by addon code runs the
+-- rest of the show as that addon. A world map opened that way in combat has
+-- its pin acquires blocked (SetPropagateMouseClicks on area POI pins,
+-- SetPassThroughButtons on quest pins) with a stack that is all Blizzard's.
+-- Addon code writes a slot whenever it calls ShowUIPanel or HideUIPanel on a
+-- panel with an area, directly or through a Blizzard helper. A slot keeps the
+-- mark after it is set to nil, and a walk with next() never reaches a nil
+-- slot, so each is read by name. A post-hook on the two globals keeps the
+-- stack of each call after which a slot turned from secure to marked; the
+-- addon line in that stack is the writer.
+local PANEL_SLOTS = { "fullscreen", "center", "left", "doublewide", "right" }
+local SLOT_WRITES_KEPT = 8
+local MAP_CAPTURES_KEPT = 3
+local slotWrites = {}
+local lastSlots = {}
+
+local function slotVerdicts()
+    local delegate = _G.FramePositionDelegate
+    local verdicts = {}
+    if not readable(delegate) then return verdicts end
+    for _, key in ipairs(PANEL_SLOTS) do
+        verdicts[key] = taintOf(delegate, key)
+    end
+    return verdicts
+end
+
+local function slotText(verdicts)
+    local parts = {}
+    for _, key in ipairs(PANEL_SLOTS) do
+        if verdicts[key] then parts[#parts + 1] = key .. " by " .. verdicts[key] end
+    end
+    if #parts == 0 then return "every slot secure" end
+    return table.concat(parts, ", ")
+end
+
+local function onPanelCall(call, frame)
+    local now = slotVerdicts()
+    local turned = {}
+    for _, key in ipairs(PANEL_SLOTS) do
+        if now[key] and not lastSlots[key] then turned[#turned + 1] = key .. " by " .. now[key] end
+    end
+    lastSlots = now
+    if #turned == 0 then return end
+    local ok, name = pcall(function() return frame and frame:GetName() end)
+    slotWrites[#slotWrites + 1] = {
+        when = date("%H:%M:%S"),
+        call = call,
+        frame = (ok and name) or tostring(frame),
+        slots = table.concat(turned, ", "),
+        combat = InCombatLockdown() and true or false,
+        stack = debugstack(2, 20, 0),
+    }
+    if #slotWrites > SLOT_WRITES_KEPT then table.remove(slotWrites, 1) end
+end
+
+if type(_G.ShowUIPanel) == "function" and type(_G.HideUIPanel) == "function" then
+    hooksecurefunc("ShowUIPanel", function(frame) onPanelCall("ShowUIPanel", frame) end)
+    hooksecurefunc("HideUIPanel", function(frame) onPanelCall("HideUIPanel", frame) end)
+end
+
+-- A blocked map pin call, written to the saved variables inside the call so
+-- the marks it saw survive the reload: the delegate's slots, the map's own
+-- marked fields and pin pools, the slot writes kept above, and the stack.
+local lastMapCapture = 0
+
+addon.Events.On("taintscan.map", "ADDON_ACTION_BLOCKED", function(_, blamed, action)
+    if type(action) ~= "string" then return end
+    if not (action:find("SetPropagateMouseClicks", 1, true) or action:find("SetPassThroughButtons", 1, true)) then
+        return
+    end
+    local now = GetTime()
+    if now - lastMapCapture < 1 then return end
+    lastMapCapture = now
+    local db = addon.db
+    if not (db and db.global) then return end
+    local map = _G.WorldMapFrame
+    local writes = {}
+    for i, entry in ipairs(slotWrites) do
+        writes[i] = string.format("%s %s(%s), in combat %s, turned %s\n%s", entry.when, entry.call, entry.frame,
+            tostring(entry.combat), entry.slots, entry.stack)
+    end
+    db.global.mapCaptures = db.global.mapCaptures or {}
+    local captures = db.global.mapCaptures
+    captures[#captures + 1] = {
+        when = date("%Y-%m-%d %H:%M:%S"),
+        by = tostring(blamed),
+        action = action,
+        combat = InCombatLockdown() and true or false,
+        panelSlots = slotText(slotVerdicts()),
+        mapFields = keyList((taintedKeys(map))),
+        pinPools = readable(map) and table.concat(taintedPools(map), ", ") or "no map",
+        slotWrites = writes,
+        stack = debugstack(2, 40, 0),
+    }
+    while #captures > MAP_CAPTURES_KEPT do table.remove(captures, 1) end
+end)
+
 -- Whether a supertrack change set from Lua dispatches SUPER_TRACKING_CHANGED
 -- inside the call. When it does, every handler runs as the caller, the map's
 -- pin refresh among them, so a set from addon code blocks the pins in combat
@@ -779,6 +877,17 @@ local function Scan()
         push("     pin pools marked before: %s", #show.poolsBefore > 0 and table.concat(show.poolsBefore, ", ") or "none")
         push("     pin pools marked after: %s", #show.poolsAfter > 0 and table.concat(show.poolsAfter, ", ") or "none")
         for line in show.stack:gmatch("[^\n]+") do push("     %s", line) end
+    end
+    push("")
+
+    push("Panel manager slots, read by name (a slot set to nil keeps its mark): %s", slotText(slotVerdicts()))
+    push("  a marked slot runs the next ShowUIPanel as that addon, a map opened in combat included")
+    push("Panel calls after which a slot turned marked (%d kept); the addon line in each stack is the writer:", #slotWrites)
+    if #slotWrites == 0 then push("  none") end
+    for i, entry in ipairs(slotWrites) do
+        push("  %d. %s %s(%s), in combat %s, turned %s", i, entry.when, entry.call, entry.frame,
+            tostring(entry.combat), entry.slots)
+        for line in entry.stack:gmatch("[^\n]+") do push("     %s", line) end
     end
     push("")
 
