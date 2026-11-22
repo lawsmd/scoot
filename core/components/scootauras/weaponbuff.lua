@@ -46,6 +46,9 @@ local function HandsFor(unit)
     return HANDS[unit] or HANDS.weapons
 end
 
+-- The dismissal's "buff is back" read walks the same hands (dismiss.lua).
+WeaponBuff.Hands = HandsFor
+
 --------------------------------------------------------------------------------
 -- The read
 --------------------------------------------------------------------------------

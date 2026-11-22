@@ -432,29 +432,6 @@ end
 -- which has no cooldown to show.
 SAU.CharacterKnowsSpell = CharacterKnowsSpell
 
--- Every active, castable spell item in the player's spellbook, in book
--- order, to fn(item). The General line only when `withGeneral`. Throws where
--- the spellbook is absent or mid-load.
-local function ForEachBookSpell(withGeneral, fn)
-    local book = C_SpellBook
-    local general = Enum.SpellBookSkillLineIndex and Enum.SpellBookSkillLineIndex.General or 1
-    local bank = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or 0
-    local spell = Enum.SpellBookItemType and Enum.SpellBookItemType.Spell or 1
-    for line = 1, book.GetNumSpellBookSkillLines() do
-        local info = (withGeneral or line ~= general) and book.GetSpellBookSkillLineInfo(line) or nil
-        if info and not info.isGuild and not info.shouldHide and info.offSpecID == nil then
-            local first = (info.itemIndexOffset or 0) + 1
-            for slot = first, first + (info.numSpellBookItems or 0) - 1 do
-                local item = book.GetSpellBookItemInfo(slot, bank)
-                if item and item.itemType == spell and not item.isPassive and not item.isOffSpec
-                    and type(item.actionID) == "number" then
-                    fn(item)
-                end
-            end
-        end
-    end
-end
-
 --- Every active, castable spell in the class's skill lines, appended to
 -- `out` by its base id (a read on a spell resolves the override). A later
 -- entry under a name takes the earlier one's place, so the highest rank
@@ -463,7 +440,7 @@ end
 -- group (bonus.lua) and the Reactive Ability picker both list from this.
 function SAU.WalkSpellbook(out)
     local slotOf = {}
-    ForEachBookSpell(false, function(item)
+    addon.AuraIds.ForEachBookSpell(false, function(item)
         local name = item.name
         local at = type(name) == "string" and slotOf[name] or nil
         if at then
@@ -475,37 +452,17 @@ function SAU.WalkSpellbook(out)
     end)
 end
 
--- Spell name -> the id the spellbook lists last under it, General included.
--- nil until first asked for, and again after SPELLS_CHANGED, which fires when
--- a trainer teaches a rank.
-local rankByName = nil
-
-addon.Events.On("ScootAurasRanks", "SPELLS_CHANGED", function() rankByName = nil end)
-
-local function RankMap()
-    if rankByName then return rankByName end
-    local map = {}
-    local ok = pcall(ForEachBookSpell, true, function(item)
-        if type(item.name) == "string" then map[item.name] = item.actionID end
-    end)
-    -- A book read mid-load is not cached: the next ask tries again.
-    if ok then rankByName = map end
-    return map
-end
-
 --- The rank of a spell this character casts now. A client with spell ranks
 -- teaches each rank under its own id, and the action bar moves to the new
 -- one; a tracker stores the id it was picked with, so every read goes
--- through here. The spellbook's last entry under the spell's name is the
--- rank, the rule WalkSpellbook keeps. Returns `spellId` itself when no other
--- known id carries its name, which is every spell on a client with no ranks.
--- The store is account-wide, so the answer is per character and never
--- written back.
+-- through here. The spellbook's last entry under the spell's name
+-- (AuraIds.RanksOf) is the rank, the rule WalkSpellbook keeps. Returns
+-- `spellId` itself when no other known id carries its name, which is every
+-- spell on a client with no ranks. The store is account-wide, so the answer
+-- is per character and never written back.
 function SAU.CurrentRank(spellId)
-    if type(spellId) ~= "number" or not (C_Spell and C_Spell.GetSpellName) then return spellId end
-    local ok, name = pcall(C_Spell.GetSpellName, spellId)
-    if not ok or type(name) ~= "string" or issecretvalue(name) or name == "" then return spellId end
-    local id = RankMap()[name]
+    local ranks = addon.AuraIds.RanksOf(spellId)
+    local id = ranks and ranks[#ranks]
     if type(id) == "number" and id ~= spellId and CharacterKnowsSpell(id) then return id end
     return spellId
 end
@@ -1379,6 +1336,12 @@ function SAU.DefaultSettings()
         missingSuffix           = { type = "addon", default = false },
         blinkWhenShown          = { type = "addon", default = false },
         clickToCast             = { type = "addon", default = true },
+        -- Reminder kinds (dismiss.lua): when a reminder dismissed with its X
+        -- shows again, beside the buff returning: after a number of hours,
+        -- and at each fresh login.
+        reshowAfterEnabled      = { type = "addon", default = false },
+        reshowAfterHours        = { type = "addon", default = 1 },
+        reshowOnLogin           = { type = "addon", default = false },
         -- Item Stacks kind (itemstacks.lua): whether a click uses the item.
         clickToUse              = { type = "addon", default = true },
         -- Class Power kind (classpower.lua): the number as a percentage, the
@@ -2051,6 +2014,9 @@ function SAU.DeleteTracker(trackerId)
     end
 
     SAU.Engine.ReleaseForTracker(trackerId)
+    -- This character's record only; another character's is dropped at its
+    -- next login (dismiss.lua).
+    if SAU.Dismiss then SAU.Dismiss.Clear(trackerId) end
 
     local componentId = SAU.GetComponentId(trackerId)
     if addon.Components then addon.Components[componentId] = nil end
@@ -2112,6 +2078,7 @@ function SAU.SetTrackerContent(trackerId, changes)
     local oldSpellId = tracker.spellId
     local oldShape = tracker.shape
     local oldKind = tracker.kind
+    local oldUnit = tracker.unit
     tracker.spellId = spellId
     tracker.kind = kind
     tracker.unit = unit
@@ -2180,6 +2147,11 @@ function SAU.SetTrackerContent(trackerId, changes)
     end
 
     SAU.RestampStartingValues(trackerId, oldKind, oldShape, kind, shape)
+
+    -- A dismissal belongs to the buff it hid; a different buff starts shown.
+    if (spellId ~= oldSpellId or kind ~= oldKind or unit ~= oldUnit) and SAU.Dismiss then
+        SAU.Dismiss.Clear(trackerId)
+    end
 
     SAU.Engine.ClaimForTracker(trackerId)
     SAU.Engine.UpdateEditModeName(trackerId)

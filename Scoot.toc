@@ -119,6 +119,7 @@ core/components/scootauras/rearrange.lua
 core/components/scootauras/regions.lua
 core/components/scootauras/missing.lua
 core/components/scootauras/missingcast.lua
+core/components/scootauras/dismiss.lua
 core/components/scootauras/weaponbuff.lua
 core/components/scootauras/underlay.lua
 core/components/scootauras/classpower.lua

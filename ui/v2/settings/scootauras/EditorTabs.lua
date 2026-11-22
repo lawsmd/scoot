@@ -1451,6 +1451,52 @@ function Tabs.BuildItemMiscTab(tabBuilder, ctx)
 end
 
 --------------------------------------------------------------------------------
+-- Misc tab (missing-buff and Weapon Buff reminders)
+--------------------------------------------------------------------------------
+
+local REMINDER_MISC_TAB_KEYS = { "reshowAfterEnabled", "reshowAfterHours", "reshowOnLogin" }
+
+-- "1 Hour" through "8 Hours", keyed by string so the selector's lookups stay
+-- plain; the stored value is the number.
+local RESHOW_HOUR_VALUES, RESHOW_HOUR_ORDER = {}, {}
+for h = 1, 8 do
+    local key = tostring(h)
+    RESHOW_HOUR_VALUES[key] = (h == 1) and "1 Hour" or (h .. " Hours")
+    RESHOW_HOUR_ORDER[h] = key
+end
+
+function Tabs.BuildReminderMiscTab(tabBuilder, ctx)
+    -- When a reminder dismissed with its X shows again (dismiss.lua). It
+    -- always does when the buff returns; these bring it back sooner. No
+    -- preview refresh: neither preview draws the dismissal.
+    tabBuilder:AddSelectorToggleRow({
+        label = "Show Again After",
+        selector = {
+            values = RESHOW_HOUR_VALUES,
+            order = RESHOW_HOUR_ORDER,
+            get = function()
+                local h = math.floor(tonumber(ctx.get("reshowAfterHours")) or 1)
+                return tostring(math.max(1, math.min(8, h)))
+            end,
+            set = function(v) ctx.setAndApply("reshowAfterHours", tonumber(v) or 1) end,
+        },
+        toggle = {
+            label = "Enable",
+            get = function() return ctx.get("reshowAfterEnabled") == true end,
+            set = function(v) ctx.setAndApply("reshowAfterEnabled", v and true or false) end,
+        },
+    })
+
+    tabBuilder:AddToggle({
+        label = "Show Again at Each Login",
+        get = function() return ctx.get("reshowOnLogin") == true end,
+        set = function(v) ctx.setAndApply("reshowOnLogin", v and true or false) end,
+    })
+
+    tabBuilder:Finalize()
+end
+
+--------------------------------------------------------------------------------
 -- Tab assembly per shape
 --------------------------------------------------------------------------------
 
@@ -1493,6 +1539,7 @@ function Tabs.BuildTabSet(ctx)
         end
         add("animations", "Animations", Tabs.BuildAnimationsTab,
             weapon and WEAPON_ANIMATIONS_TAB_KEYS or MISSING_ANIMATIONS_TAB_KEYS)
+        add("misc", "Misc", Tabs.BuildReminderMiscTab, REMINDER_MISC_TAB_KEYS)
         return tabs, buildContent, keySets
     end
 

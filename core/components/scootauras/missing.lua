@@ -79,10 +79,61 @@ Missing.BLINK_SECONDS = BLINK_SECONDS
 -- never slice the reminder while it sits in place. The present-state push
 -- (PUSH px) still clears it entirely.
 local CLIP_MARGIN = 12
+-- The dismiss X (dismiss.lua): its size, and its level above the visual. The
+-- click-to-cast target sits at visual + 20 (missingcast.lua), so a click on
+-- the X dismisses and never casts.
+local DISMISS_SIZE = 14
+local DISMISS_LEVEL_BUMP = 25
+local DISMISS_ATLAS = "uitools-icon-close"
 
 --------------------------------------------------------------------------------
 -- Scoot-owned visual (per pool entry, session-permanent)
 --------------------------------------------------------------------------------
+
+-- The X in the reminder's corner. A plain Button, never a secure one, so it
+-- stays legal to move, show and hide in combat. It is a child of the content,
+-- so the engine's geometry carries it out of view with the reminder while the
+-- buff is up. Its art is an atlas where the client has it, else a glyph.
+local function CreateDismissButton(content, entry)
+    local b = CreateFrame("Button", nil, content)
+    b:SetSize(DISMISS_SIZE, DISMISS_SIZE)
+    b:RegisterForClicks("LeftButtonUp")
+    b:Hide()
+
+    local bg = b:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    bg:SetColorTexture(0, 0, 0, 0.6)
+
+    local hasAtlas = C_Texture and C_Texture.GetAtlasInfo
+        and C_Texture.GetAtlasInfo(DISMISS_ATLAS) ~= nil
+    if hasAtlas then
+        local glyph = b:CreateTexture(nil, "ARTWORK")
+        glyph:SetPoint("TOPLEFT", b, "TOPLEFT", 2, -2)
+        glyph:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -2, 2)
+        glyph:SetAtlas(DISMISS_ATLAS)
+    else
+        local glyph = b:CreateFontString(nil, "ARTWORK")
+        glyph:SetPoint("CENTER", b, "CENTER", 0, 0)
+        addon.ApplyFontStyle(glyph, addon.ResolveFontFace("FRIZQT__"), 11, "OUTLINE")
+        glyph:SetText("X")
+    end
+
+    local hl = b:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetColorTexture(1, 1, 1, 0.2)
+
+    b:SetScript("OnClick", function()
+        local trackerId = entry.occupantId
+        if trackerId and SAU.Dismiss then SAU.Dismiss.Set(trackerId) end
+    end)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Dismiss")
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return b
+end
 
 local function CreateContent(clip)
     -- The template carries the forbidden aspect the container demands of
@@ -126,6 +177,7 @@ local function EnsureVisual(entry)
         elements = set.elements,
         textFrame = set.textFrame,
         blink = blink,
+        dismiss = CreateDismissButton(content, entry),
         wired = false,
     }
     return entry.missing
@@ -284,12 +336,14 @@ function Missing.OnEntryReleased(entry)
     if not m then return end
     m.clip:Hide()
     m.lit = false
+    m.dismissed = false
     if m.forced then
         m.forced = false
         Missing.ApplyContentAnchor(entry)
     end
     if m.blink:IsPlaying() then m.blink:Stop() end
     m.content:SetAlpha(1)
+    m.dismiss:Hide()
     Missing.SyncTickers()
 end
 
@@ -356,10 +410,30 @@ function Missing.PaintElementSet(trackerId, tracker, shim, elements)
     end
 end
 
+-- Centers the X on the icon's top-right corner, or on the text's when the
+-- shape shows no icon. Both widgets are in the content tree, so the anchor
+-- never leaves it. The clip margin leaves room for the half that overhangs.
+local function PlaceDismiss(entry, m)
+    local iconWidget, nameWidget
+    for _, elem in ipairs(m.elements) do
+        if elem.type == "texture" and elem.widget:IsShown() then
+            iconWidget = elem.widget
+        elseif elem.type == "text" and elem.def.source == "name" and elem.widget:IsShown() then
+            nameWidget = elem.widget
+        end
+    end
+    local target = iconWidget or nameWidget or m.content
+    local b = m.dismiss
+    b:ClearAllPoints()
+    b:SetPoint("CENTER", target, "TOPRIGHT", 0, 0)
+    b:SetFrameLevel(entry.visual:GetFrameLevel() + DISMISS_LEVEL_BUMP)
+end
+
 local function PaintLive(trackerId, tracker, entry, m)
     local shim = { container = m.content, elements = m.elements, entry = entry }
     Missing.PaintElementSet(trackerId, tracker, shim, m.elements)
     m.content:SetSize(math.max(entry.hostW or 32, 1), math.max(entry.hostH or 32, 1))
+    PlaceDismiss(entry, m)
     Missing.UpdateGate(trackerId)
 end
 
@@ -849,6 +923,7 @@ function Missing.SyncTickers()
     Missing.SyncGroupTicker()
     Missing.SyncOverrideTicker()
     if SAU.WeaponBuff then SAU.WeaponBuff.SyncTicker() end
+    if SAU.Dismiss then SAU.Dismiss.SyncTicker() end
 end
 
 --------------------------------------------------------------------------------
@@ -908,6 +983,12 @@ function Missing.UpdateGate(trackerId)
             show = false
         end
     end
+    -- The player clicked the X (dismiss.lua). Part of the permission gate,
+    -- so the group half, the click target and the blink go dark with it.
+    -- Edit Mode still shows the reminder, to have something to drag.
+    local dismissed = (not selfPreview and SAU.Dismiss ~= nil
+        and SAU.Dismiss.IsActive(trackerId)) and true or false
+    if dismissed then show = false end
 
     local escaping, forced
     if plain then
@@ -950,16 +1031,21 @@ function Missing.UpdateGate(trackerId)
         lit = show and (forced or not escaping) or false
     end
     m.clip:SetShown(lit)
-    if m.lit ~= lit then
-        m.lit = lit
-        -- A grouped Weapon Buff reminder gives up its slot while dark
-        -- (HoldsSlot below), so the group lays out again when it flips.
-        if plain and entry.grouped and SAU.Groups then SAU.Groups.RequestReflow() end
-    end
+    -- The X shows whenever the reminder can show; the geometry hides it with
+    -- the reminder while the buff is up.
+    m.dismiss:SetShown(lit and not editing)
+    -- A grouped Weapon Buff reminder gives up its slot while dark, and a
+    -- dismissed reminder of either kind always (HoldsSlot below), so the
+    -- group lays out again when either flips.
+    local relayout = (plain and m.lit ~= lit) or (m.dismissed ~= dismissed)
+    m.lit = lit
+    m.dismissed = dismissed
+    if relayout and entry.grouped and SAU.Groups then SAU.Groups.RequestReflow() end
 
     if Engine._SetResult then
         Engine._SetResult("gatereason.t" .. trackerId,
-            (not show and "gated off")
+            (dismissed and "dismissed")
+            or (not show and "gated off")
             or (selfPreview and "edit mode (its own preview)")
             or (plain and (forced and "weapon bare" or "weapons buffed"))
             or (escaping and not forced and ("override " .. tostring(escaping)))
@@ -992,12 +1078,15 @@ function Missing.RefreshGates()
 end
 
 --- Whether a grouped tracker holds its slot in the group's plain layout
--- (groups.lua). A Weapon Buff reminder gives its slot up while dark: its
--- verdict is plain, so the layout may branch on it. A missing-buff reminder
--- always holds one, since its own state is the container's secret size.
+-- (groups.lua). A dismissed reminder gives its slot up: the record is plain.
+-- A Weapon Buff reminder gives its slot up while dark: its verdict is plain,
+-- so the layout may branch on it. A missing-buff reminder otherwise always
+-- holds one, since its own state is the container's secret size.
 function Missing.HoldsSlot(trackerId)
     local tracker = SAU.GetTracker(trackerId)
-    if not tracker or tracker.kind ~= "weaponbuff" then return true end
+    if not tracker or not SAU.KindIsReminder(tracker.kind) then return true end
+    if SAU.Dismiss and SAU.Dismiss.IsActive(trackerId) then return false end
+    if tracker.kind ~= "weaponbuff" then return true end
     local state = SAU._activeStates[trackerId]
     local m = state and state.entry and state.entry.missing
     if not m then return true end
@@ -1102,6 +1191,7 @@ function Missing.DebugInfo(trackerId)
     local iok, _, instanceType = pcall(IsInInstance)
     add("inInstance=%s instanceType=%s", tostring(PlayerInInstance()),
         iok and tostring(instanceType) or "error")
+    if SAU.Dismiss then add("%s", SAU.Dismiss.DebugLine(trackerId)) end
 
     -- A Weapon Buff reminder has no spell, no include set and no container:
     -- its rows are the weapon read, and the aura rows below would format nil.
@@ -1174,7 +1264,8 @@ function Missing.DebugInfo(trackerId)
     add("clip shown=%s content shown=%s wired=%s templated=%s blink=%s host=%sx%s",
         tostring(m.clip:IsShown()), tostring(m.content:IsShown()), tostring(m.wired),
         tostring(m.templated), tostring(m.blink:IsPlaying()), tostring(entry.hostW), tostring(entry.hostH))
-    add("forced=%s plain=%s lit=%s", tostring(m.forced), tostring(m.plain), tostring(m.lit))
+    add("forced=%s plain=%s lit=%s dismissX=%s", tostring(m.forced), tostring(m.plain),
+        tostring(m.lit), tostring(m.dismiss:IsShown()))
     -- The content's position follows the secret-sized container once anchored,
     -- so a secret here means the gate is live; a plain number means it is not.
     -- A Weapon Buff reminder sits on the visual and always reads plain.
