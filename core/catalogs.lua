@@ -99,13 +99,14 @@ Catalogs.Orientation = make(
 -- Where a group of frames starts and which way it runs, keyed by the way it
 -- grows. The menus label the control Alignment, so each label names both
 -- ends: under that word a bare "Right" reads as the edge the group sits on.
--- CENTER is a left-to-right row held on its center (scootauras/groups.lua).
+-- CENTER is a left-to-right row held on its center, VCENTER a top-to-bottom
+-- column held on its middle (scootauras/groups.lua).
 Catalogs.GrowDirection = make(
     {
-        RIGHT = "Left to Right", LEFT = "Right to Left", CENTER = "Centered",
-        DOWN = "Top to Bottom", UP = "Bottom to Top",
+        RIGHT = "Left to Right", LEFT = "Right to Left", CENTER = "Centered Horizontally",
+        DOWN = "Top to Bottom", UP = "Bottom to Top", VCENTER = "Centered Vertically",
     },
-    { "RIGHT", "LEFT", "CENTER", "DOWN", "UP" }
+    { "RIGHT", "LEFT", "CENTER", "DOWN", "UP", "VCENTER" }
 )
 
 Catalogs.Visibility = make(

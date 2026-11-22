@@ -29,22 +29,24 @@ Groups._byGroup = byGroup
 Groups._byFrame = byFrame
 
 -- Grow direction implies orientation: RIGHT/LEFT/CENTER lay members out
--- horizontally, DOWN/UP vertically. Corner anchors align mixed-size members:
+-- horizontally, DOWN/UP/VCENTER vertically. Corner anchors align mixed-size members:
 -- horizontal rows share a bottom edge, vertical columns share a left edge, so
 -- the group frame (the Edit Mode box) is the true union of its members.
 --
 -- `axis` and `pin` name the edge the group frame holds still when its member
 -- set changes, as a rect fraction on the main axis (0 left or bottom, 1 right
 -- or top): a row growing RIGHT keeps its left edge, LEFT its right edge, DOWN
--- its top, UP its bottom. CENTER is a RIGHT row that keeps its center.
+-- its top, UP its bottom. CENTER is a RIGHT row that keeps its center, and
+-- VCENTER a DOWN column that keeps its middle.
 local GROW = {
-    RIGHT  = { first = "BOTTOMLEFT",  point = "BOTTOMLEFT",  rel = "BOTTOMRIGHT", dx =  1, dy =  0, axis = "x", pin = 0 },
-    LEFT   = { first = "BOTTOMRIGHT", point = "BOTTOMRIGHT", rel = "BOTTOMLEFT",  dx = -1, dy =  0, axis = "x", pin = 1 },
-    CENTER = { first = "BOTTOMLEFT",  point = "BOTTOMLEFT",  rel = "BOTTOMRIGHT", dx =  1, dy =  0, axis = "x", pin = 0.5 },
-    DOWN   = { first = "TOPLEFT",     point = "TOPLEFT",     rel = "BOTTOMLEFT",  dx =  0, dy = -1, axis = "y", pin = 1 },
-    UP     = { first = "BOTTOMLEFT",  point = "BOTTOMLEFT",  rel = "TOPLEFT",     dx =  0, dy =  1, axis = "y", pin = 0 },
+    RIGHT   = { first = "BOTTOMLEFT",  point = "BOTTOMLEFT",  rel = "BOTTOMRIGHT", dx =  1, dy =  0, axis = "x", pin = 0 },
+    LEFT    = { first = "BOTTOMRIGHT", point = "BOTTOMRIGHT", rel = "BOTTOMLEFT",  dx = -1, dy =  0, axis = "x", pin = 1 },
+    CENTER  = { first = "BOTTOMLEFT",  point = "BOTTOMLEFT",  rel = "BOTTOMRIGHT", dx =  1, dy =  0, axis = "x", pin = 0.5 },
+    DOWN    = { first = "TOPLEFT",     point = "TOPLEFT",     rel = "BOTTOMLEFT",  dx =  0, dy = -1, axis = "y", pin = 1 },
+    UP      = { first = "BOTTOMLEFT",  point = "BOTTOMLEFT",  rel = "TOPLEFT",     dx =  0, dy =  1, axis = "y", pin = 0 },
+    VCENTER = { first = "TOPLEFT",     point = "TOPLEFT",     rel = "BOTTOMLEFT",  dx =  0, dy = -1, axis = "y", pin = 0.5 },
 }
-Groups.VALID_GROW = { RIGHT = true, LEFT = true, CENTER = true, DOWN = true, UP = true }
+Groups.VALID_GROW = { RIGHT = true, LEFT = true, CENTER = true, DOWN = true, UP = true, VCENTER = true }
 
 function Groups.HasPendingWork()
     return parentingDirty
@@ -260,7 +262,9 @@ local function EnsureLEMFrame(entry)
         store = { get = Engine._GetStoredPosition, set = Engine.SavePosition },
         apply = ApplyGroupPosition,
         restoreDefault = true,
-        brand = { navKey = SAU.NAV_KEY, mirror = Groups._EditModeMirror },
+        -- Wider than the default 340: the selector grows to hold
+        -- "Centered Horizontally" and the label band keeps "Alignment".
+        brand = { navKey = SAU.NAV_KEY, mirror = Groups._EditModeMirror, dialogWidth = 420 },
     })
     entry.lemRegistered = selection ~= nil
 end
@@ -465,6 +469,7 @@ function Groups.LayoutGroup(gid, plainChain)
             local included = SAU.CombatGateOpen(tracker)
                 and (editing or not Cooldown or Cooldown.HoldsSlot(trackerId))
                 and (editing or not SAU.Missing or SAU.Missing.HoldsSlot(trackerId))
+                and (editing or not SAU.ItemStacks or SAU.ItemStacks.HoldsSlot(trackerId))
             members[#members + 1] = {
                 trackerId = trackerId, tracker = tracker, tentry = tentry,
                 scale = scale, main = main, included = included,

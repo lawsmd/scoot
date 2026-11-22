@@ -29,7 +29,8 @@
 --
 -- A centered row measures itself first. A second chain runs left from the
 -- box's center with every length halved, and the display chain starts where
--- it ends: half the row's width left of center.
+-- it ends: half the row's width left of center. A centered column does the
+-- same upward from the middle of the box's left edge, then runs down.
 --
 -- The group frame is not on the chain. It keeps the plain size of every
 -- member the plain gates admit (groups.lua) and stays the Edit Mode box.
@@ -62,6 +63,13 @@ local DIRS = {
     UP    = { near = "BOTTOMLEFT",  far = "TOPLEFT",     dx =  0, dy =  1 },
 }
 
+-- The centered grows: the direction the display chain runs, the direction
+-- the half-length measure chain runs back, and the box point it starts from.
+local CENTERED = {
+    CENTER  = { run = "RIGHT", measure = "LEFT", start = "BOTTOM" },
+    VCENTER = { run = "DOWN",  measure = "UP",   start = "LEFT" },
+}
+
 -- Session switch, flipped by the debug command.
 local enabled = true
 -- Set when an anchor onto the chain was refused; the chain is not tried
@@ -89,7 +97,7 @@ end
 
 -- One role of one member: a joint, and whichever spacers the member has
 -- needed on it. `display` roles carry the visual; `measure` roles exist on a
--- centered row.
+-- centered row or column.
 local function NewRole(gentry, s)
     local role = table.remove(s.freeRoles)
     if role then return role end
@@ -437,8 +445,8 @@ function Slots.Layout(gentry, members, growKey, spacing)
 
     local s = EnsureState(gentry)
     s.pending = nil
-    local centered = growKey == "CENTER"
-    local dirKey = DIRS[growKey] and growKey or "RIGHT"
+    local centered = CENTERED[growKey]
+    local dirKey = centered and centered.run or (DIRS[growKey] and growKey or "RIGHT")
 
     -- Spacers for every loaded member, taking part or not: one that joins
     -- mid-combat then finds its spacer built.
@@ -462,13 +470,13 @@ function Slots.Layout(gentry, members, growKey, spacing)
             if DisplayBuilt(m.tracker, m.tentry) then
                 display = EnsureAura(gentry, s, rec.display, m.tracker, m.tentry, trackerId, dirKey, m.length)
                 if centered then
-                    measure = EnsureAura(gentry, s, rec.measure, m.tracker, m.tentry, trackerId, "LEFT", m.length / 2)
+                    measure = EnsureAura(gentry, s, rec.measure, m.tracker, m.tentry, trackerId, centered.measure, m.length / 2)
                 end
             end
         elseif m.source == "bool" then
             display = EnsureBar(gentry, rec.display, dirKey, m.length)
             if centered then
-                measure = EnsureBar(gentry, rec.measure, "LEFT", m.length / 2)
+                measure = EnsureBar(gentry, rec.measure, centered.measure, m.length / 2)
             end
         end
         -- A centered member is measured and placed by the same state or by
@@ -506,10 +514,14 @@ function Slots.Layout(gentry, members, growKey, spacing)
     local frame = gentry.frame
     local ok, ref, point, x, y = true, frame, DIRS[dirKey].near, 0, 0
     if centered then
-        ok, ref, point, x, y = RunChain(members, "measure", "LEFT", false, frame, "BOTTOM", 0, 0)
+        ok, ref, point, x, y = RunChain(members, "measure", centered.measure, false, frame, centered.start, 0, 0)
         -- Every open slot counts its spacing, so the measure runs half a
-        -- spacing past the row's left end.
-        if ok then x = x + spacing / 2 end
+        -- spacing past the row's start; step back along the display run.
+        if ok then
+            local run = DIRS[dirKey]
+            x = x + run.dx * spacing / 2
+            y = y + run.dy * spacing / 2
+        end
     end
     if ok then
         ok = RunChain(members, "display", dirKey, true, ref, point, x, y)

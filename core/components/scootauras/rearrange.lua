@@ -63,8 +63,9 @@ local SIDE = {
     DOWN  = { axis = "y", beforeWhenLess = false, beforeEdge = "TOP",    afterEdge = "BOTTOM" },
     UP    = { axis = "y", beforeWhenLess = true,  beforeEdge = "BOTTOM", afterEdge = "TOP"    },
 }
--- A centered row runs left to right.
+-- A centered row runs left to right, a centered column top to bottom.
 SIDE.CENTER = SIDE.RIGHT
+SIDE.VCENTER = SIDE.DOWN
 
 --------------------------------------------------------------------------------
 -- Frames
