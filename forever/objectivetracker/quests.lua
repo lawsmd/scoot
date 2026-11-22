@@ -309,6 +309,16 @@ local function questClick(self, questID, mouseButton)
             openDetails(self, questID)
         end)
 
+        -- The pin holds the quest in Current Objectives until it is unpinned
+        -- or complete (current.lua).
+        local Current = OT.Current
+        if Current and Current.CanPin(questID) then
+            rootDescription:CreateButton(Current.IsPinned(questID) and "Unpin from Current Objectives"
+                or "Pin to Current Objectives", function()
+                Current.Pin(questID)
+            end)
+        end
+
         if QuestUtil.CanRemoveQuestWatch() then
             rootDescription:CreateButton(OBJECTIVES_STOP_TRACKING, function()
                 C_QuestLog.RemoveQuestWatch(questID)

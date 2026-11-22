@@ -22,6 +22,9 @@
 -- settled answer goes through fade.lua, which keeps both sides drawing a
 -- quest for the fade's length as it moves.
 --
+-- A quest with a timer running is current whatever the triggers say, and is
+-- tracked for as long as the timer runs.
+--
 -- The Camelot style (cards.lua) reads the same set through List and redraws
 -- on OnChanged; with it on, the Current twin draws nothing and the pane
 -- stays empty, while the Quest and Campaign twins still refuse a current
@@ -50,14 +53,18 @@ local QUEST_MODULES = {
 }
 local CURRENT_MODULE = "CamelotCurrentQuestObjectiveTracker"
 
-local entries = {}     -- questID -> { inside, progressAt, token, objective, before, after, pinned }
+local entries = {}     -- questID -> { inside, progressAt, token, objective, before, after }
+local pinned = {}      -- questID -> true: pinned from the menu or the slash command; mirrors the saved set
 local snapshots = {}   -- questID -> { [objectiveIndex] = { fulfilled, required, finished, text } }
 local changes = {}     -- questID -> { index, before, after, fulfilled, required, rose, t }: the last objective change read
 local pendingRead = {} -- questID -> true: progress reported, no change read yet
 local dungeon = nil    -- { name, quests = { [questID] = "header" } } while inside a dungeon or raid
-local declined = {}    -- questID -> true: a watch this feature added that the player took off, this visit
-local unwatched = {}   -- questID -> "limit" | "refused": a dungeon quest the feature could not track, this visit
-local kept = {}        -- questID -> true: a swapped-out watch the player tracked again by hand, this visit
+local timed = {}       -- questID -> seconds left at the last read: a quest whose timer is running
+local timerToken = 0   -- retires the re-read armed for the soonest timer's end
+local timerEndAt = nil  -- GetTime() of the soonest timer's end, as armed
+local declined = {}    -- questID -> true: a watch this feature added that the player took off, while it is wanted
+local unwatched = {}   -- questID -> "limit" | "refused": a wanted quest the feature could not track
+local kept = {}        -- questID -> true: a swapped-out watch the player tracked again by hand
 local logCount = -1    -- the quest log's entry count at the last dungeon read
 local installed = false
 local log = {}
@@ -174,8 +181,43 @@ local function isWatched(questID)
 end
 
 --------------------------------------------------------------------------------
--- The dungeon
+-- Timed quests
 --------------------------------------------------------------------------------
+
+-- Seconds left on every quest with a timer running, by quest id. Classic's
+-- timer list names quests the player has not tracked, through their log
+-- index; the retail read covers the watched ones where that list is absent.
+local function readTimers()
+    local found = {}
+    if type(_G.GetQuestTimers) == "function" and type(_G.GetQuestIndexForTimer) == "function" then
+        local okList, list = pcall(function() return { _G.GetQuestTimers() } end)
+        if okList then
+            for i, seconds in ipairs(list) do
+                local okIndex, logIndex = pcall(_G.GetQuestIndexForTimer, i)
+                local okInfo, info = false, nil
+                if okIndex and type(logIndex) == "number" then
+                    okInfo, info = pcall(C_QuestLog.GetInfo, logIndex)
+                end
+                if okInfo and type(info) == "table" and type(info.questID) == "number"
+                    and type(seconds) == "number" and isPlain(seconds) and seconds > 0 then
+                    found[info.questID] = seconds
+                end
+            end
+        end
+    end
+    if C_QuestLog.GetTimeAllowed then
+        eachWatch(function(questID)
+            if found[questID] then return end
+            local ok, total, elapsed = pcall(C_QuestLog.GetTimeAllowed, questID)
+            if ok and type(total) == "number" and type(elapsed) == "number"
+                and isPlain(total) and isPlain(elapsed) and total > 0 and elapsed < total then
+                found[questID] = total - elapsed
+            end
+        end)
+    end
+    return found
+end
+
 
 -- Inside a dungeon or raid, every quest for it is current. No API names a
 -- quest's dungeon; the quest log files a dungeon quest under a header with
@@ -268,8 +310,33 @@ local function swappedWatches(create)
     return charSet("currentDungeonSwapped", create)
 end
 
--- Tracks again every quest swapped out, once the player leaves or the
--- trigger goes off.
+-- The quests this feature keeps tracked: the dungeon's while Mark Current In
+-- Its Dungeon is on, and every quest with a timer running. Nil when none.
+local function wantedQuests()
+    if not Current.Enabled() then return nil end
+    local wanted
+    if dungeon and setting("onDungeon") then
+        wanted = {}
+        for questID in pairs(dungeon.quests) do wanted[questID] = true end
+    end
+    for questID in pairs(timed) do
+        wanted = wanted or {}
+        wanted[questID] = true
+    end
+    if wanted and next(wanted) == nil then return nil end
+    return wanted
+end
+
+-- Forgets the per-quest watch state of every quest outside the set given.
+local function pruneWatchState(wanted)
+    for _, t in ipairs({ declined, unwatched, kept }) do
+        for questID in pairs(t) do
+            if not (wanted and wanted[questID]) then t[questID] = nil end
+        end
+    end
+end
+
+-- Tracks again every quest swapped out, once nothing is wanted any more.
 local function restoreSwapped()
     local list, all, guid = swappedWatches(false)
     if not list then return end
@@ -285,10 +352,10 @@ local function restoreSwapped()
     all[guid] = nil
 end
 
--- The watch to swap out for a dungeon quest: the last on the watch list that
--- is not a dungeon quest, not supertracked, and not one the player tracked
--- again by hand this visit.
-local function swapCandidate()
+-- The watch to swap out for a wanted quest: the last on the watch list that
+-- is not wanted, not supertracked, and not one the player tracked again by
+-- hand.
+local function swapCandidate(wanted)
     local super
     if C_SuperTrack then
         local ok, id = pcall(C_SuperTrack.GetSuperTrackedQuestID)
@@ -298,8 +365,8 @@ local function swapCandidate()
     if not okN or type(n) ~= "number" then return nil end
     for i = n, 1, -1 do
         local ok, questID = pcall(C_QuestLog.GetQuestIDForQuestWatchIndex, i)
-        if ok and type(questID) == "number" and not dungeon.quests[questID]
-            and questID ~= super and not kept[questID] then
+        if ok and type(questID) == "number" and not wanted[questID]
+            and questID ~= super and not kept[questID] and not pinned[questID] then
             return questID
         end
     end
@@ -324,28 +391,31 @@ local function releaseWatches(keep)
     if next(list) == nil then all[guid] = nil end
 end
 
--- Watches the dungeon's untracked quests while the trigger is on, swapping
--- out the player's last watches when the limit is reached, and undoes both
--- once the player leaves or the trigger goes off.
+-- Watches the wanted quests the player has not tracked, swapping out the
+-- player's last watches when the limit is reached, and undoes both once
+-- nothing is wanted: the player left the dungeon, the timers ran out, or the
+-- trigger went off.
 local function syncWatches()
-    if not (dungeon and Current.Enabled() and setting("onDungeon")) then
+    local wanted = wantedQuests()
+    pruneWatchState(wanted)
+    if not wanted then
         releaseWatches(nil)
         restoreSwapped()
         return
     end
-    releaseWatches(dungeon.quests)
+    releaseWatches(wanted)
     local list = addedWatches(true)
     if not list then return end
     local okCount, count = pcall(C_QuestLog.GetNumQuestWatches)
     count = (okCount and type(count) == "number") and count or 0
     local consts = Constants and Constants.QuestWatchConsts
     local cap = consts and consts.MAX_QUEST_WATCHES or 25
-    for questID in pairs(dungeon.quests) do
+    for questID in pairs(wanted) do
         if not list[questID] and not declined[questID] and not isWatched(questID) then
             -- Room under the limit, unless the client already refused this
             -- quest: a refused track would swap out a watch on every retry.
             if count >= cap and unwatched[questID] ~= "refused" then
-                local out = swapCandidate()
+                local out = swapCandidate(wanted)
                 if out then
                     -- On the list before the call, so the watch-list event
                     -- that follows does not read as the player's untrack.
@@ -394,9 +464,6 @@ local function readDungeon(reason)
         dungeon = { name = name, quests = quests }
     else
         dungeon = nil
-        wipe(declined)
-        wipe(unwatched)
-        wipe(kept)
     end
     if was and dungeon and was.name == dungeon.name and sameQuests(was.quests, quests) then return end
     if not was and not dungeon then return end
@@ -411,6 +478,56 @@ local function readDungeon(reason)
     modulesDirty()
 end
 
+local refreshTimers
+
+-- Reads the timers again just after the soonest one ends, in case the
+-- client sends no log update when it does.
+local function armTimerEnd()
+    local soonest
+    for _, seconds in pairs(timed) do
+        if not soonest or seconds < soonest then soonest = seconds end
+    end
+    local at = soonest and (now() + soonest) or nil
+    -- A log update re-reads the same timer; the armed read stands unless
+    -- the soonest end moved.
+    if at and timerEndAt and math.abs(at - timerEndAt) < 1 then return end
+    timerEndAt = at
+    timerToken = timerToken + 1
+    if not soonest then return end
+    local token = timerToken
+    C_Timer.After(soonest + 0.5, function()
+        if token ~= timerToken then return end
+        timerEndAt = nil
+        refreshTimers("timer end")
+    end)
+end
+
+-- Recomputes the timed quests; on a change, re-routes and syncs watches.
+-- Returns whether the set changed.
+function refreshTimers(reason)
+    local found = readTimers()
+    local changed = false
+    for questID in pairs(found) do
+        if not timed[questID] then
+            changed = true
+            push("timer (%s): %d %s, %.0fs left", reason, questID, questName(questID), found[questID])
+        end
+    end
+    for questID in pairs(timed) do
+        if not found[questID] then
+            changed = true
+            push("timer (%s): %d %s ended", reason, questID, questName(questID))
+        end
+    end
+    timed = found
+    armTimerEnd()
+    if changed then
+        syncWatches()
+        modulesDirty()
+    end
+    return changed
+end
+
 --------------------------------------------------------------------------------
 -- The current set
 --------------------------------------------------------------------------------
@@ -419,10 +536,11 @@ end
 --- predicates on every layout.
 function Current.IsCurrent(questID)
     if not Current.Enabled() then return false end
+    if timed[questID] then return true end
     if dungeon and dungeon.quests[questID] and setting("onDungeon") then return true end
+    if pinned[questID] then return true end
     local e = entries[questID]
     if not e then return false end
-    if e.pinned then return true end
     if e.inside and setting("onEnterArea") then return true end
     if e.progressAt and setting("onProgress") and now() - e.progressAt < Style.HoldSeconds() then
         return true
@@ -454,9 +572,10 @@ end
 -- Why a quest is in the pane, for the dump.
 local function reasons(questID, e)
     local parts = {}
+    if timed[questID] then parts[#parts + 1] = "timer" end
     local how = dungeon and dungeon.quests[questID]
     if how then parts[#parts + 1] = "dungeon (" .. how .. ")" end
-    if e.pinned then parts[#parts + 1] = "pinned" end
+    if pinned[questID] then parts[#parts + 1] = "pinned" end
     if e.inside then parts[#parts + 1] = "inside" end
     if e.progressAt then
         parts[#parts + 1] = string.format("progress %.0fs ago", now() - e.progressAt)
@@ -495,17 +614,88 @@ function Current.Refresh()
     modulesDirty()
 end
 
---- The testing override: toggles a watched quest in and out of the pane
---- whatever the triggers say. Returns the new state.
+-- The pins, per character in the account store, so they hold over a reload
+-- and a logout.
+local function pinStore(create)
+    return charSet("currentPinned", create)
+end
+
+local function setPinned(questID, on, why)
+    if (pinned[questID] == true) == on then return false end
+    pinned[questID] = on or nil
+    local list, all, guid = pinStore(on)
+    if list then
+        list[questID] = on or nil
+        if next(list) == nil then all[guid] = nil end
+    end
+    if on then entryFor(questID) end
+    push("%s%s: %d %s", on and "pinned" or "unpinned", why and (" (" .. why .. ")") or "",
+        questID, questName(questID))
+    return true
+end
+
+local function loadPins()
+    local list = pinStore(false)
+    if not list then return end
+    for questID in pairs(list) do
+        if type(questID) == "number" then pinned[questID] = true end
+    end
+end
+
+local function isComplete(questID)
+    local ok, complete = pcall(C_QuestLog.IsComplete, questID)
+    return ok and isPlain(complete) and complete == true
+end
+
+-- A pinned quest whose objectives are all done is let go. Returns whether
+-- any pin came off.
+local function releaseCompletePins()
+    local changed = false
+    for questID in pairs(pinned) do
+        if isComplete(questID) and setPinned(questID, false, "complete") then changed = true end
+    end
+    return changed
+end
+
+function Current.IsPinned(questID)
+    return pinned[questID] == true
+end
+
+--- Whether the menu offers the pin: the feature is on, and the quest is
+--- pinned already or still has an objective to do.
+function Current.CanPin(questID)
+    if not installed or not Current.Enabled() then return false end
+    return pinned[questID] == true or not isComplete(questID)
+end
+
+--- Toggles a quest's pin: a pinned quest draws in the pane whatever the
+--- triggers say, until it is unpinned, untracked, completed or gone. A quest
+--- the player has not tracked is tracked. Returns the new state.
 function Current.Pin(questID)
-    local e = entryFor(questID)
-    e.pinned = not e.pinned
-    push("%s: %d %s", e.pinned and "pinned" or "unpinned", questID, questName(questID))
+    local on = not pinned[questID]
+    if on and not isWatched(questID) then
+        pcall(C_QuestLog.AddQuestWatch, questID)
+        if not isWatched(questID) then
+            push("pin refused, not tracked: %d %s", questID, questName(questID))
+            return false
+        end
+    end
+    if on then
+        -- A watch the feature added is the player's from here: leaving the
+        -- dungeon or the timer's end does not take it off.
+        local list, all, guid = addedWatches(false)
+        if list and list[questID] then
+            list[questID] = nil
+            if next(list) == nil then all[guid] = nil end
+        end
+    end
+    setPinned(questID, on)
     modulesDirty()
-    return e.pinned
+    return on
 end
 
 function Current.Clear()
+    for questID in pairs(pinned) do setPinned(questID, false, "cleared") end
     wipe(entries)
     wipe(pendingRead)
     push("cleared")
@@ -573,18 +763,22 @@ end
 local function onLogUpdate()
     -- The whole log is walked only when an entry came or went, or the player
     -- crossed an instance's door without a zone event.
+    local synced = refreshTimers("log")
     if (dungeon ~= nil) ~= Style.InDungeonOrRaid() then
         readDungeon("log")
     elseif dungeon then
         local ok, n = pcall(C_QuestLog.GetNumQuestLogEntries)
         if ok and type(n) == "number" and n ~= logCount then
             readDungeon("log")
-        else
+        elseif not synced then
             -- A track the client refused, or one the limit held back, is
             -- tried again; a watch freed by the player makes room.
             syncWatches()
         end
+    elseif not synced and next(timed) then
+        syncWatches()
     end
+    if releaseCompletePins() then modulesDirty() end
     eachWatch(function(questID)
         local change = updateSnapshot(questID)
         if change and pendingRead[questID] and entries[questID] then
@@ -618,6 +812,7 @@ local function onWatchListChanged(_, questID, added)
             declined[questID] = true
             push("watch declined: %d %s", questID, questName(questID))
         end
+        setPinned(questID, false, "untracked")
         entries[questID] = nil
         snapshots[questID] = nil
         changes[questID] = nil
@@ -629,6 +824,7 @@ end
 
 local function onQuestGone(_, questID)
     if type(questID) ~= "number" then return end
+    setPinned(questID, false, "gone")
     entries[questID] = nil
     snapshots[questID] = nil
     changes[questID] = nil
@@ -680,13 +876,17 @@ function Current.Install()
     addon.Events.On(OWNER, "QUEST_WATCH_LIST_CHANGED", onWatchListChanged)
     addon.Events.On(OWNER, "QUEST_REMOVED", onQuestGone)
     addon.Events.On(OWNER, "QUEST_TURNED_IN", onQuestGone)
+    addon.Events.On(OWNER, "QUEST_TIMERS_CHANGED", function() refreshTimers("timers") end)
     addon.Events.On(OWNER, "PLAYER_ENTERING_WORLD", function()
         seed("world")
+        refreshTimers("world")
         readDungeon("world")
     end)
     addon.Events.On(OWNER, "ZONE_CHANGED_NEW_AREA", function() readDungeon("zone") end)
 
+    loadPins()
     seed("install")
+    refreshTimers("install")
     readDungeon("install")
     -- Outside every dungeon at install, readDungeon saw no change; a list
     -- left by a logout inside one is taken off here.
@@ -721,6 +921,14 @@ function Current.Dump(push)
     else
         push("dungeon: outside, %d watches added, %d swapped out", added, swappedOut)
     end
+    for questID, seconds in pairs(timed) do
+        push("timer: %-6d %-40s %.0fs left at the last read%s", questID, questName(questID), seconds,
+            isWatched(questID) and "" or string.format(" (not watched: %s)",
+                declined[questID] and "untracked by hand" or unwatched[questID] or "not tried"))
+    end
+    local pins = {}
+    for questID in pairs(pinned) do pins[#pins + 1] = tostring(questID) end
+    push("pinned: %s", #pins > 0 and table.concat(pins, ", ") or "none")
     local n = 0
     for questID, e in pairs(entries) do
         n = n + 1

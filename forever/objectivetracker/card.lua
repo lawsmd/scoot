@@ -454,6 +454,9 @@ local function knobbedLine(parent, rows)
     return line
 end
 
+local PIN_ATLAS = "friends-icon-pinned"
+local PIN_SIZE = 14
+
 function Card.Create(parent)
     local card = CreateFrame("Frame", nil, parent)
     Mixin(card, CardMixin)
@@ -495,6 +498,15 @@ function Card.Create(parent)
     card.Footer = footer
     card.footerSize = select(2, footer:GetFont())
 
+    -- The mark of a pinned quest (current.lua), in the top right corner.
+    -- The friends list's pin, gold as the client ships it.
+    local pin = content:CreateTexture(nil, "OVERLAY")
+    pin:SetSize(PIN_SIZE, PIN_SIZE)
+    pin:SetPoint("TOPRIGHT", card, "TOPRIGHT", -3, -3)
+    pin.hasArt = pin:SetAtlas(PIN_ATLAS) and true or false
+    pin:Hide()
+    card.Pin = pin
+
     card.rows = addon.Pool.NewIndexed(function() return createRow(card) end, hideRow)
     card.faded = {}
 
@@ -506,7 +518,8 @@ function Card.Create(parent)
     card.skipGamepadRestore = true
     card.opensDetailsOnClick = true
     card:SetScript("OnMouseUp", function(self, button)
-        if self:IsMouseOver() then self:OnClick(button) end
+        -- The release must land where the press could: above the hit inset.
+        if self:IsMouseOver(0, self.hitInset or 0, 0, 0) then self:OnClick(button) end
     end)
     card:SetMouseClickEnabled(true)
     card:SetMouseMotionEnabled(false)
@@ -619,6 +632,7 @@ function CardMixin:Render(info)
     local sub = info.level and ("Level " .. info.level) or ""
     if info.tag then sub = sub ~= "" and (sub .. " - " .. info.tag) or info.tag end
     self.Sub:SetText(sub)
+    self.Pin:SetShown(self.Pin.hasArt and OT.Current ~= nil and OT.Current.IsPinned(info.questID))
 
     local prev, prevLeft = self.Rule, PAD - 4
     local ease = flashOn()
@@ -801,7 +815,8 @@ function CardMixin:Measure()
     end
     if (self.Footer:GetText() or "") ~= "" then low = lowest(self.Footer, low) end
     if not low then return nil end
-    return math.max(MIN_HEIGHT, math.ceil(top - low + FOOT_PAD))
+    self.contentHeight = math.ceil(top - low + FOOT_PAD)
+    return math.max(MIN_HEIGHT, self.contentHeight)
 end
 
 --- Sets the height cards.lua chose. When the content asked for more, the
@@ -812,6 +827,12 @@ function CardMixin:Fit(height, wanted)
     wipe(self.faded)
     self.overflow = false
     self:SetHeight(height)
+    -- A card shorter than its row's tallest takes clicks only down to its
+    -- last line; the empty space under it lets a click through to the world.
+    local content = self.contentHeight
+    local inset = (wanted and content) and math.max(0, height - content) or 0
+    self.hitInset = inset
+    self:SetHitRectInsets(0, 0, 0, inset)
     if not wanted or wanted <= height then return end
 
     local footer = self.Footer
