@@ -78,7 +78,12 @@ local BAR_LOOK = {
 -- Shadow Thick Outline. The crisp variant (SLUG) drew a long black spike off
 -- the top-left serif of Friz Quadrata's "B" at 14 (Blade Flurry, 15 November
 -- 2026), in the preview and in play alike.
+-- The gap clears both frames: the bar's atlas reaches 2 px below the bar (its
+-- left outset, turned to the bottom) and the action button frame 1 px above
+-- the icon, so the shared default of 2 ran them into each other. At 6 the
+-- two frames stand 3 px apart.
 local VBAR_LOOK = {
+    barIconGap             = 6,
     barForegroundTexture   = "blizzardCooldownManager",
     barBackgroundTexture   = "blizzardCooldownManager",
     barBackgroundColorMode = "original",
