@@ -159,7 +159,7 @@ function View.SetDelay(seconds)
     store.SetDelay(v)
 end
 
---- The target rule: the requirement counts only an NPC the player can attack.
+--- The target rule: the requirement counts only a neutral or enemy unit.
 function View.GetTargetAttackableNPCs()
     return DL.TargetAttackableNPCs()
 end

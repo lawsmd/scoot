@@ -602,7 +602,7 @@ local function FitTargetFlyout(flyout, row)
 end
 
 -- The target rule's flyout under its gear, built on first use: one toggle,
--- "Only Neutral/Enemy NPCs", on by default (core/dynamiclayouts/resolver.lua,
+-- "Only Neutral/Enemy Targets", on by default (core/dynamiclayouts/resolver.lua,
 -- the target probe), laid out as the requirement rows above it are, its label
 -- hanging off its checkbox. It lives on UIParent, so OnExit closes it.
 local function EnsureTargetFlyout(gear)
@@ -624,7 +624,7 @@ local function EnsureTargetFlyout(gear)
     if not flyout then return nil end
     local content = flyout:GetContent()
     row = Ctl:CreateToggle({
-        parent = content, label = "Only Neutral/Enemy NPCs", indicatorRole = "checkbox",
+        parent = content, label = "Only Neutral/Enemy Targets", indicatorRole = "checkbox",
         get = function()
             local V = View()
             return (V and V.GetTargetAttackableNPCs()) and true or false

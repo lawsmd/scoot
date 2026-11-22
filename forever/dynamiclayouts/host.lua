@@ -41,7 +41,7 @@ local SPEED_PATHS = { ["in"] = "dynamicLayouts.speedIn", out = "dynamicLayouts.s
 -- Seconds the return to the dynamic layout waits after the last requirement
 -- is met; a file from before it reads the default, 0.
 local DELAY_PATH = "dynamicLayouts.delay"
--- The target requirement counts only an NPC the player can attack while
+-- The target requirement counts only a neutral or enemy unit while
 -- this is on; a file from before it reads the default, on.
 local TARGET_RULE_PATH = "dynamicLayouts.targetAttackableNPCs"
 

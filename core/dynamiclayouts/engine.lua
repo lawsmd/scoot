@@ -47,8 +47,9 @@ DL.SPEED_MIN, DL.SPEED_MAX, DL.SPEED_DEFAULT = SPEED_MIN, SPEED_MAX, SPEED_DEFAU
 local DELAY_MIN, DELAY_MAX, DELAY_DEFAULT = 0, 30, 0
 DL.DELAY_MIN, DL.DELAY_MAX, DL.DELAY_DEFAULT = DELAY_MIN, DELAY_MAX, DELAY_DEFAULT
 
--- The target rule: on, the target trigger counts only an NPC the player can
--- attack, the panel's "Only Neutral/Enemy NPCs", the owner's default.
+-- The target rule: on, the target trigger counts only a neutral or enemy
+-- unit, NPC or player, the panel's "Only Neutral/Enemy Targets", the owner's
+-- default. The key keeps its first name, from when it counted NPCs alone.
 local TARGET_ATTACKABLE_NPCS_DEFAULT = true
 DL.TARGET_ATTACKABLE_NPCS_DEFAULT = TARGET_ATTACKABLE_NPCS_DEFAULT
 
@@ -672,7 +673,7 @@ end
 ---              the frame back off its anchor when it lands at base,
 ---   friendlyUnits = boolean, optional: the frame offers the rule that a
 ---              friendly unit as target brings it back too, over the target
----              rule's attackable NPCs only; on until its record's
+---              rule's neutral or enemy units only; on until its record's
 ---              friendlyUnits is false (resolver.lua, the wide lane),
 --- }
 --- Re-registering an id replaces the def and keeps the state. A bad def
@@ -899,7 +900,7 @@ function DL.FadeTiming()
     return speed("in"), on and delay() or 0
 end
 
---- Whether the target trigger counts only an NPC the player can attack; the
+--- Whether the target trigger counts only a neutral or enemy unit; the
 --- resolver reads it on every target change.
 function DL.TargetAttackableNPCs()
     return targetAttackableNPCs()

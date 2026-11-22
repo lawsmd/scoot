@@ -9,7 +9,7 @@
 -- base meanwhile, so every reader sees one answer and nothing moves twice.
 --
 -- Two rules of the owner's, 19 October 2026: the target trigger counts only
--- an NPC the player can attack while the engine's per-profile rule
+-- a neutral or enemy unit, NPC or player since 22 November 2026, while the engine's per-profile rule
 -- (DL.TargetAttackableNPCs) is on; and a fourth trigger, fixed and off the
 -- panel, holdingAction, reads true while something placeable on an action
 -- bar is on the cursor and a frame that takes a drop takes part, so the
@@ -90,16 +90,19 @@ local function probeSoftEnemy()
     return plainTrue(pcall(UnitCanAttack, "player", "softenemy"))
 end
 
--- Any target, or, under the rule, an NPC the player can attack: what the
--- client colors yellow or red. A player never counts under it, as the
--- panel's checkbox says. A soft enemy counts ahead of the rule, which governs
--- the hard target alone.
+-- Any target, or, under the rule, any neutral or enemy unit, NPC or player:
+-- a unit the player can attack, or one that is neither friendly nor the
+-- player, which takes in an enemy-faction player who is not flagged. A
+-- friendly read that throws or comes back secret counts as not friendly, so
+-- the layout errs toward base. A soft enemy counts ahead of the rule, which
+-- governs the hard target alone.
 local function probeTargetAcquired()
     if probeSoftEnemy() then return true end
     if not plainTrue(pcall(UnitExists, "target")) then return false end
     if not attackableNPCsOnly() then return true end
-    if plainTrue(pcall(UnitIsPlayer, "target")) then return false end
-    return plainTrue(pcall(UnitCanAttack, "player", "target"))
+    if plainTrue(pcall(UnitCanAttack, "player", "target")) then return true end
+    if plainTrue(pcall(UnitIsUnit, "target", "player")) then return false end
+    return not plainTrue(pcall(UnitIsFriend, "player", "target"))
 end
 
 -- A friendly target the target rule leaves out: a friendly NPC, a friendly
@@ -874,7 +877,7 @@ local function showWindow()
             record and tostring(record.value) or "unread",
             flip,
             name == "targetAcquired"
-                and ((attackableNPCsOnly() and "  attackable NPCs only" or "") .. (probeSoftEnemy() and "  soft enemy" or ""))
+                and ((attackableNPCsOnly() and "  neutral/enemy only" or "") .. (probeSoftEnemy() and "  soft enemy" or ""))
                 or (name == "modifierHeld" and modifierExtra() or ""))
     end
     push("")
