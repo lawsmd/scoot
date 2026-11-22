@@ -5,8 +5,9 @@
 -- with the bag portrait, the title, the search box, the sort button and the
 -- coin box where Blizzard puts them, and Blizzard's numbers for the insets.
 -- The gear left of the sort button opens the settings menu (menu.lua); the
--- portrait opens the per-bag filter menu, as Blizzard's does. On a client with
--- a keyring, a button at the coin box's left opens the keyring window.
+-- portrait opens the per-bag filter menu, as Blizzard's does. The trash can
+-- right of the sort button is Delete Cheapest Item (delete.lua). On a client
+-- with a keyring, a button at the coin box's left opens the keyring window.
 --
 -- Kept off addon.UI.WindowShell: the window is Blizzard's template, not the
 -- skin's. Window.NewFrame is the shell both bag windows share (this one and
@@ -34,7 +35,7 @@ Window.EXTRA_WIDTH = 15
 
 local BACKPACK_PORTRAIT = "Interface/Icons/Inv_misc_bag_08"
 
--- Blizzard's sort button; the gear takes the same size.
+-- Blizzard's sort button; the gear and the trash can take the same size.
 local SORT_W, SORT_H = 28, 26
 local SORT_RIGHT, SORT_TOP = 9, 34
 local HEADER_GAP = 2
@@ -172,35 +173,81 @@ local ICON_INSET_X = SORT_W * 12 / 62
 local ICON_INSET_Y = SORT_H * 12 / 62
 local GEAR_ICON = "Interface/Icons/INV_Misc_Gear_01"
 
-local function BuildGear()
-    local gear = CreateFrame("Button", nil, frame)
-    gear:SetSize(SORT_W, SORT_H)
-    gear:SetNormalAtlas("bags-button-autosort-up")
-    gear:SetPushedAtlas("bags-button-autosort-down")
-    local icon = gear:CreateTexture(nil, "OVERLAY")
-    icon:SetTexture(GEAR_ICON)
-    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    local function PlaceIcon(dx, dy)
-        icon:ClearAllPoints()
-        icon:SetPoint("TOPLEFT", ICON_INSET_X + dx, -ICON_INSET_Y + dy)
-        icon:SetPoint("BOTTOMRIGHT", -ICON_INSET_X + dx, ICON_INSET_Y + dy)
+--- A header button in the sort button's art with a picture of its own over
+--- the sort picture; the picture moves 1, -1 while pressed. paint(button)
+--- returns the textures to move, each placed inside the frame's inner edge
+--- plus its own inset.
+local function HeaderButton(paint)
+    local btn = CreateFrame("Button", nil, frame)
+    btn:SetSize(SORT_W, SORT_H)
+    btn:SetNormalAtlas("bags-button-autosort-up")
+    btn:SetPushedAtlas("bags-button-autosort-down")
+    local layers = paint(btn)
+    local function Place(dx, dy)
+        for _, layer in ipairs(layers) do
+            local tex, inset = layer[1], layer[2] or 0
+            tex:ClearAllPoints()
+            tex:SetPoint("TOPLEFT", ICON_INSET_X + inset + dx, -ICON_INSET_Y - inset + dy)
+            tex:SetPoint("BOTTOMRIGHT", -ICON_INSET_X - inset + dx, ICON_INSET_Y + inset + dy)
+        end
     end
-    PlaceIcon(0, 0)
-    local hl = gear:CreateTexture(nil, "HIGHLIGHT")
+    Place(0, 0)
+    local hl = btn:CreateTexture(nil, "HIGHLIGHT")
     hl:SetTexture("Interface/Buttons/ButtonHilight-Square")
     hl:SetBlendMode("ADD")
     hl:SetSize(24, 23)
     hl:SetPoint("CENTER")
-    gear:SetScript("OnMouseDown", function() PlaceIcon(1, -1) end)
-    gear:SetScript("OnMouseUp", function() PlaceIcon(0, 0) end)
+    btn:SetScript("OnMouseDown", function() Place(1, -1) end)
+    btn:SetScript("OnMouseUp", function() Place(0, 0) end)
+    btn:SetScript("OnLeave", GameTooltip_Hide)
+    return btn
+end
+
+local function BuildGear()
+    local gear = HeaderButton(function(btn)
+        local icon = btn:CreateTexture(nil, "OVERLAY")
+        icon:SetTexture(GEAR_ICON)
+        icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        return { { icon } }
+    end)
     gear:SetScript("OnClick", function(self) Bags.Menu.OpenGear(self) end)
     gear:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip_SetTitle(GameTooltip, SETTINGS or "Settings", HIGHLIGHT_FONT_COLOR)
         GameTooltip:Show()
     end)
-    gear:SetScript("OnLeave", GameTooltip_Hide)
     frame._gear = gear
+end
+
+-- Delete Cheapest Item: asks to delete the stack that sells for the least
+-- (delete.lua). Blizzard's gold trash can, common-icon-delete, on a black
+-- square where the gear has its icon. Forever has no lone trash can, so it
+-- draws a copy of retail's, cut from the same atlas.
+local TRASH_ATLAS = "common-icon-delete"
+local TRASH_FILE = addon.MediaPath .. "media\\textures\\bag-trash.png"
+local CHEAPEST_LABEL = "Delete Cheapest Item"
+
+local function BuildCheapestButton()
+    local btn = HeaderButton(function(b)
+        local back = b:CreateTexture(nil, "OVERLAY", nil, 0)
+        back:SetColorTexture(0, 0, 0, 1)
+        local can = b:CreateTexture(nil, "OVERLAY", nil, 1)
+        if C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(TRASH_ATLAS) then
+            can:SetAtlas(TRASH_ATLAS)
+        else
+            can:SetTexture(TRASH_FILE)
+        end
+        return { { back }, { can, 1.5 } }
+    end)
+    btn:SetScript("OnClick", function() Bags.Delete.PromptCheapest() end)
+    btn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip_SetTitle(GameTooltip, CHEAPEST_LABEL, HIGHLIGHT_FONT_COLOR)
+        GameTooltip_AddNormalLine(GameTooltip,
+            "Finds the stack in your bags that sells for the least and asks before deleting it.", true)
+        GameTooltip:Show()
+    end)
+    frame._cheapestButton = btn
 end
 
 -- Blizzard's portrait is a menu button too: the round highlight over the
@@ -245,17 +292,23 @@ local function BuildKeyringButton()
     frame._keyringButton = btn
 end
 
--- The footer row: the keyring button, when shown, then the coin box to the
--- right edge, both centered on the coin box's line.
+local FOOTER_GAP = 4
+
+-- The footer row: the keyring button when shown, then the coin box to the
+-- right edge, centered on the coin box's line.
 local function PlaceFooter()
-    local money, btn = frame._money, frame._keyringButton
+    local money, keyBtn = frame._money, frame._keyringButton
     local inset = Window.MONEY_INSET
+    local lineY = inset + MoneyHeight() / 2
+    local left = inset
+
     local showKey = Bags.HasKeyring()
-    btn:SetShown(showKey)
-    btn:ClearAllPoints()
-    btn:SetPoint("LEFT", frame, "BOTTOMLEFT", inset, inset + MoneyHeight() / 2)
+    keyBtn:SetShown(showKey)
+    keyBtn:ClearAllPoints()
+    keyBtn:SetPoint("LEFT", frame, "BOTTOMLEFT", left, lineY)
+    if showKey then left = left + keyBtn:GetWidth() + FOOTER_GAP end
+
     money:ClearAllPoints()
-    local left = showKey and (inset + btn:GetWidth() + 4) or inset
     money:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", left, inset)
     money:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -inset, inset)
 end
@@ -284,6 +337,7 @@ local function Build()
     BuildPortraitButton()
     BuildMoney()
     BuildKeyringButton()
+    BuildCheapestButton()
 
     frame:HookScript("OnShow", function()
         PlaceFooter()
@@ -307,27 +361,30 @@ function Window.ApplySettings()
     local scale = tonumber(Bags.Get("scale")) or 90
     frame:SetScale(math.max(0.5, math.min(2, scale / 100)))
 
-    -- The search box runs from Blizzard's left edge to the gear. Both its
-    -- anchors are top corners, so its height stays its own. Under the gamepad
-    -- UI there is no gear: a menu opened from this addon's code runs the
-    -- controls manager as the addon, so the settings ride in Blizzard's bag
-    -- menu (menu.lua), opened from the portrait.
-    local showSort = Bags.Get("showSortButton") ~= false
-    local showGear = not Bags.adopted
-    frame._sort:SetShown(showSort)
-    frame._gear:SetShown(showGear)
-    frame._gear:ClearAllPoints()
-    local gearRight = showSort and (SORT_RIGHT + SORT_W + HEADER_GAP) or SORT_RIGHT
-    frame._gear:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -gearRight, -SORT_TOP)
-    local searchRight
-    if showGear then
-        searchRight = gearRight + SORT_W
-    elseif showSort then
-        searchRight = SORT_RIGHT + SORT_W
-    else
-        searchRight = SORT_RIGHT
+    -- The header row, right to left: the trash can, the sort button, the
+    -- gear, each when shown; the search box runs from Blizzard's left edge to
+    -- the last of them. Both its anchors are top corners, so its height stays
+    -- its own. Under the gamepad UI there is no gear: a menu opened from this
+    -- addon's code runs the controls manager as the addon, so Blizzard's bag
+    -- menu is Blizzard's alone there. Nor a trash can: the controller cannot
+    -- reach it or its prompt (core.lua marks this window's children ignored).
+    local row = {
+        { frame._cheapestButton, Bags.Get("showDeleteCheapest") ~= false and not Bags.adopted },
+        { frame._sort, Bags.Get("showSortButton") ~= false },
+        { frame._gear, not Bags.adopted },
+    }
+    local right, used = SORT_RIGHT, SORT_RIGHT
+    for _, entry in ipairs(row) do
+        local btn, shown = entry[1], entry[2]
+        btn:SetShown(shown)
+        if shown then
+            btn:ClearAllPoints()
+            btn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -right, -SORT_TOP)
+            used = right + SORT_W
+            right = used + HEADER_GAP
+        end
     end
-    frame._search:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -(searchRight + 8), -37)
+    frame._search:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -(used + 8), -37)
 
     frame._free:SetShown(Bags.Get("showFreeSlots") ~= false)
     PlaceFooter()

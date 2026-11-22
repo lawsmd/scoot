@@ -69,6 +69,15 @@ local function GearMenu(_, root)
     root:CreateCheckbox("Show Delete Button",
         function() return IsOn("showDelete") end,
         function() Toggle("showDelete") end)
+    root:CreateCheckbox("Show Delete Cheapest Button",
+        function() return IsOn("showDeleteCheapest") end,
+        function() Toggle("showDeleteCheapest") end)
+    -- The items Ignore This Item took out of Delete Cheapest Item's search.
+    local ignored = Bags.Delete.IgnoredCount()
+    local clear = root:CreateButton(("Clear Ignored Items (%d)"):format(ignored), function()
+        Bags.Delete.ClearIgnored()
+    end)
+    clear:SetEnabled(ignored > 0)
 
     root:CreateDivider()
     root:CreateButton("Bag Settings", function()

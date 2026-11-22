@@ -236,6 +236,7 @@ function Bags.Refresh()
     Bags.Cells.PaintAll()
     if bags then Bags.Window.UpdateFooter() end
     if Bags.PickLock then Bags.PickLock.Queue() end
+    if Bags.Delete then Bags.Delete.CheckPrompt() end
     if bags and Bags.adopted and Bags.QueueNav then Bags.QueueNav() end
 end
 
@@ -1065,6 +1066,7 @@ addon:RegisterComponentInitializer(function(self)
             showFreeSlots = { type = "addon", default = true },
             showSortButton = { type = "addon", default = true },
             showDelete = { type = "addon", default = true },
+            showDeleteCheapest = { type = "addon", default = true },
         },
         ApplyStyling = function()
             Bags.ApplySettings()

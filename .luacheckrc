@@ -772,13 +772,15 @@ local BAGS_READ_GLOBALS = {
     "GetInventoryItemTexture", "StaticPopupDialogs", "CursorHasItem", "DeleteCursorItem",
     "C_TooltipInfo", "LOCKED",
     "KEYRING_CONTAINER", "GetKeyRingSize", "CloseBag", "KEYRING", "ButtonFrameTemplate_HidePortrait",
-    "DELETE", "GameTooltip_AddErrorLine",
+    "DELETE", "GameTooltip_AddErrorLine", "UIErrorsFrame",
     "COMBINED_BAG_TITLE", "BAG_CLEANUP_BAGS_DESCRIPTION", "SETTINGS", "HIGHLIGHT_FONT_COLOR",
     "ClearItemButtonOverlay", "EMPTY_BAG_SLOT_EFFECT_COLOR", "MenuResponse",
     "BAG_NAME_BACKPACK", "BAG_NAME_BAG_1", "BAG_NAME_BAG_2", "BAG_NAME_BAG_3", "BAG_NAME_BAG_4",
     "ContainerFrame_CanContainerUseFilterMenu", "ContainerFrameUtil_EnumerateBagGearFilters",
     "BAG_FILTER_LABELS", "BAG_FILTER_ASSIGN_TO", "BAG_FILTER_IGNORE", "BAG_FILTER_CLEANUP",
     "BAG_FILTER_TITLE_SORTING", "SELL_ALL_JUNK_ITEMS_EXCLUDE_FLAG",
+    -- The Delete Cheapest Item ignore list
+    "CreateScrollBoxListLinearView", "CreateDataProvider", "ScrollBoxConstants", "ITEM_QUALITY_COLORS",
 }
 for _, name in ipairs({ "core", "window", "cells", "layout", "keyring", "menu", "delete", "picklock" }) do
     files["core/components/bags/" .. name .. ".lua"] = { read_globals = BAGS_READ_GLOBALS }

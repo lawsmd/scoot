@@ -59,6 +59,12 @@ function Page.Render(panel, scrollContent)
         set = function(value) h.setAndApplyComponent("showDelete", value and true or false) end,
     })
 
+    builder:AddToggle({
+        label = "Show Delete Cheapest Button",
+        get = function() return h.get("showDeleteCheapest") ~= false end,
+        set = function(value) h.setAndApplyComponent("showDeleteCheapest", value and true or false) end,
+    })
+
     builder:Finalize()
 end
 
