@@ -76,6 +76,7 @@ local selBuilder, tabsBuilder
 -- The preview quadrant: the open tracker's group as a strip (PreviewStrip.lua)
 local previewStrip
 local cdmPicker
+local itemPicker
 local refreshPending = false
 local validationToken = 0
 
@@ -217,9 +218,13 @@ local function TryMaterialize()
     -- alone; every other kind waits for a validated spell.
     local needsSpell = SAU().KindNeedsSpell(c.kind)
     if needsSpell and not session.validated then return end
+    -- The item kind waits for a pick from the bag grid the same way.
+    local needsItem = SAU().KindNeedsItem(c.kind)
+    if needsItem and not session.pickedItem then return end
 
     local id, err = SAU().CreateTracker({
         spellId = needsSpell and session.validated.spellId or nil,
+        itemId = needsItem and session.pickedItem.itemId or nil,
         kind = c.kind,
         unit = c.unit,
         shape = c.shape,
@@ -259,6 +264,22 @@ local function ApplyValidatedSpell()
     else
         TryMaterialize()
     end
+end
+
+--- A cell clicked in the bag grid: the open tracker takes the item, a draft
+-- holds it and materializes once its other choices are made.
+local function ApplyPickedItem(itemId, name, icon)
+    if not session or type(itemId) ~= "number" then return end
+    session.pickedItem = { itemId = itemId, name = name, icon = icon }
+    session.statusOverride = nil
+    if session.trackerId then
+        local ok, err = SAU().SetTrackerContent(session.trackerId, { itemId = itemId })
+        if not ok then session.statusOverride = err end
+        RefreshList()
+    else
+        TryMaterialize()
+    end
+    Editor.DeferredRefresh()
 end
 
 local function ValidateSpell(spellId)
@@ -1003,6 +1024,7 @@ local function InitializeFrame()
     local spellExplainer = bottomLeft:CreateFontString(nil, "OVERLAY")
     spellExplainer:SetFont(theme:GetFont("LABEL"), 12, "")
     spellExplainer:SetPoint("TOPLEFT", bottomLeft, "TOPLEFT", 8, -20)
+    -- UpdateSpellRegion swaps the text for the item kind's prompt.
     spellExplainer:SetText("Select a Spell to track from the CDM list below, or enter its ID:")
     local dimR, dimG, dimB = theme:GetDimTextColor()
     spellExplainer:SetTextColor(dimR, dimG, dimB, 1)
@@ -1077,6 +1099,14 @@ local function InitializeFrame()
         end,
     })
 
+    -- The bag grid stands where the catalog does, on the Item Stacks kind.
+    local itemHost = CreateFrame("Frame", nil, bottomLeft)
+    itemHost:SetPoint("TOPLEFT", bottomLeft, "TOPLEFT", 4, -98)
+    itemHost:SetPoint("BOTTOMRIGHT", bottomLeft, "BOTTOMRIGHT", -4, 4)
+    itemHost:Hide()
+    widgets.itemHost = itemHost
+    itemPicker = addon.UI.ScootAuraItemPicker.Attach(itemHost, { onPick = ApplyPickedItem })
+
     -- Tabs region scroll (bottom-right quadrant)
     local tabsScroll, tabsChild = addon.UI.ScootAuraCDMPicker.CreateScrollRegion(bottomRight)
     tabsScroll:SetPoint("TOPLEFT", bottomRight, "TOPLEFT", 0, -4)
@@ -1120,19 +1150,28 @@ end
 --------------------------------------------------------------------------------
 
 -- The duration kinds and the stacks kinds read as two measures of one aura.
--- The cooldown leads the list, and the Reactive Ability kind, which is the
--- same spell read for whether it can be cast, follows it.
+-- The cooldown leads the list, the Reactive Ability kind follows the aura
+-- kinds, and the item count closes it.
 local KIND_LABELS = {
     cooldown = "a Spell's Cooldown",
-    reactive = "a Reactive Ability",
+    reactive = "a Reactive Ability (Proc)",
     buff = "a Buff's duration", debuff = "a Debuff's duration",
     buffstacks = "the stacks of a Buff", debuffstacks = "the stacks of a Debuff",
     missingbuff = "a Missing Buff", weaponbuff = "a Weapon Buff", classpower = "my Class Power",
     classresource = "my Class Resource",
+    itemstacks = "the stacks of an Item",
 }
 local KIND_ORDER = {
-    "cooldown", "reactive", "buff", "debuff", "buffstacks", "debuffstacks", "missingbuff", "weaponbuff",
-    "classpower", "classresource",
+    "cooldown", "buff", "debuff", "buffstacks", "debuffstacks", "reactive", "missingbuff", "weaponbuff",
+    "classpower", "classresource", "itemstacks",
+}
+-- The info icon beside an option in the "I want to track..." list.
+local KIND_INFO_ICONS = {
+    reactive = {
+        tooltipTitle = "Reactive Ability (Proc)",
+        tooltipText = "An ability you can cast only when something sets it up: Execute, Revenge, "
+            .. "Overpower, Hammer of Wrath, Kill Shot, Riposte. The icon shows while the ability can be cast.",
+    },
 }
 -- What the spell region says for a kind that tracks no spell.
 local KIND_NOTES = {
@@ -1176,6 +1215,9 @@ local COOLDOWN_SHAPE_ORDER = { "icon", "bar", "vbar" }
 -- usable window, so a bar has nothing to fill.
 local REACTIVE_SHAPE_LABELS = { icon = "an Icon" }
 local REACTIVE_SHAPE_ORDER = { "icon" }
+-- An Item Stacks tracker is the item's icon carrying the count.
+local ITEM_SHAPE_LABELS = { icon = "an Icon" }
+local ITEM_SHAPE_ORDER = { "icon" }
 -- A stacks tracker is the icon carrying the count, the segmented bar, one
 -- shape per stack (stacks.lua), or the count alone.
 local STACK_SHAPE_LABELS = {
@@ -1195,6 +1237,11 @@ local SHOW_WHEN_BY_KIND = {
     reactive = {
         labels = { usable = "Only while Usable", always = "Always" },
         order = { "usable", "always" },
+    },
+    itemstacks = {
+        label = "And when there are 0...",
+        labels = { always = "Still show the icon", desat = "Show a desaturated icon", held = "Hide the icon" },
+        order = { "always", "desat", "held" },
     },
 }
 -- "When it's missing, show..." per shape (buff and debuff; the tokens and their
@@ -1439,6 +1486,8 @@ local function SetContent(field, value)
         end
         -- A kind flip can strand the chosen unit or shape; force a re-choose.
         if field == "kind" then
+            -- An item picked for the kind left behind is not carried over.
+            if previous ~= value then session.pickedItem = nil end
             local units = SAU().VALID_UNITS[value]
             if c.unit and not (units and units[c.unit]) then
                 c.unit = nil
@@ -1536,6 +1585,8 @@ local function ShapeOptions(kind)
         return COOLDOWN_SHAPE_LABELS, COOLDOWN_SHAPE_ORDER
     elseif kind == "reactive" then
         return REACTIVE_SHAPE_LABELS, REACTIVE_SHAPE_ORDER
+    elseif SAU().KindNeedsItem(kind) then
+        return ITEM_SHAPE_LABELS, ITEM_SHAPE_ORDER
     end
     return SHAPE_LABELS, SHAPE_ORDER
 end
@@ -1580,6 +1631,10 @@ local function AddChoiceSelector(builder, label, valueMap, order, current, onSet
         values = values,
         order = fullOrder,
         disabledOptions = opts and opts.disabledOptions or nil,
+        optionInfoIcons = opts and opts.optionInfoIcons or nil,
+        -- After the option's text: this list's rows start at the field's
+        -- edge, and an icon on the left is cut by it.
+        optionInfoIconSide = "right",
         gear = opts and opts.gear or nil,
         get = function() return current or "choose" end,
         set = function(v)
@@ -1617,18 +1672,24 @@ local function RenderSelectors()
     -- A live tracker created without a spell cannot turn into a spell kind
     -- in place (there is nothing to validate), so those options show dimmed
     -- and inert. One that carries a spell from before a kind flip keeps them.
+    -- The item kind is the same: a live tracker with no item cannot turn
+    -- into one in place.
     local live = CurrentTracker()
     local kindDisabled
-    if live and not SAU().KindNeedsSpell(live.kind) and not live.spellId then
-        kindDisabled = {}
+    if live then
+        local noSpell = not SAU().KindNeedsSpell(live.kind) and not live.spellId
         for _, k in ipairs(KIND_ORDER) do
-            if SAU().KindNeedsSpell(k) then kindDisabled[k] = true end
+            if (noSpell and SAU().KindNeedsSpell(k))
+                or (SAU().KindNeedsItem(k) and not live.itemId) then
+                kindDisabled = kindDisabled or {}
+                kindDisabled[k] = true
+            end
         end
     end
     AddChoiceSelector(selBuilder, "I want to track...",
         KIND_LABELS, KIND_ORDER, kind,
         function(v) SetContent("kind", v) end,
-        { disabledOptions = kindDisabled })
+        { disabledOptions = kindDisabled, optionInfoIcons = KIND_INFO_ICONS })
 
     -- A kind with one possible unit (Class Power: the player) has no row to
     -- show; SetContent seeded that unit on the kind pick.
@@ -1670,10 +1731,11 @@ local function RenderSelectors()
     -- "Show it..." on the Spell Cooldown kind: always, only while the spell
     -- is on cooldown, or only while it is ready. On the Reactive Ability
     -- kind: only while usable, or always. The row always carries a value
-    -- (core.lua CoerceShowWhen), so it never sits on "Choose".
+    -- (core.lua CoerceShowWhen), so it never sits on "Choose". On the Item
+    -- Stacks kind the row asks about a count of 0.
     local showWhen = kind and SHOW_WHEN_BY_KIND[kind]
     if showWhen and unit and shape and SAU().KindHasShowWhen(kind) then
-        AddChoiceSelector(selBuilder, "Show it...",
+        AddChoiceSelector(selBuilder, showWhen.label or "Show it...",
             showWhen.labels, showWhen.order, ctx.showWhen(),
             function(v) SetContent("showWhen", v) end)
     end
@@ -1770,10 +1832,15 @@ local CLASS_POWER_TEXT_COLOR_OPTS = { classPowerMode = true, lightenMana = true,
 -- one view.
 -- A view's icon: the spell's, or for a Weapon Buff tracker the weapon in the
 -- hand it watches, which is what the reminder shows.
-local function ViewIcon(kind, unit, spellTexture)
+local function ViewIcon(kind, unit, spellTexture, itemId)
     if kind == "weaponbuff" then
         local weaponBuff = SAU().WeaponBuff
         return weaponBuff and weaponBuff.Icon(unit) or nil
+    end
+    if SAU().KindNeedsItem(kind) then
+        if not itemId then return nil end
+        local _, icon = SAU().DescribeItem(itemId)
+        return icon
     end
     return spellTexture
 end
@@ -1789,6 +1856,7 @@ local function TrackerView(trackerId)
         shape = tracker.shape,
         unit = tracker.unit,
         spellId = tracker.spellId,
+        itemId = tracker.itemId,
         get = function(key)
             local v = Helpers().getSetting(componentId, key)
             if v == nil then v = DefaultFor(key) end
@@ -1797,7 +1865,7 @@ local function TrackerView(trackerId)
         missingVisual = SAU().MissingVisualFor(tracker),
         name = SAU().DisplayName(tracker),
         iconTexture = ViewIcon(tracker.kind, tracker.unit,
-            tracker.spellId and PlainSpellTexture(tracker.spellId) or nil),
+            tracker.spellId and PlainSpellTexture(tracker.spellId) or nil, tracker.itemId),
         stackTracker = tracker,
     }
 end
@@ -1816,16 +1884,18 @@ local function SessionView()
     end
     local validated = session.validated
     local draftUnit = session.draft and session.draft.content.unit or nil
+    local draftItem = session.pickedItem and session.pickedItem.itemId or nil
     return {
         componentId = "scootAuraDraft",
         kind = ctx.kind(),
         shape = ctx.shape(),
         unit = draftUnit,
         spellId = validated and validated.spellId or nil,
+        itemId = draftItem,
         get = ctx.get,
         missingVisual = ctx.missingVisual(),
         name = CurrentName(),
-        iconTexture = ViewIcon(ctx.kind(), draftUnit, validated and validated.icon or nil),
+        iconTexture = ViewIcon(ctx.kind(), draftUnit, validated and validated.icon or nil, draftItem),
         stackTracker = StackTrackerView(),
     }
 end
@@ -2166,6 +2236,25 @@ local function StacksPreviewOptions(view)
     }
 end
 
+-- The Item Stacks kind: the item's icon with a sample count where the Count
+-- tab places it.
+local function ItemStacksPreviewOptions(view)
+    return {
+        componentId = view.componentId,
+        mode = "icon",
+        iconTexture = view.iconTexture,
+        settingKeys = STACK_TEXT_KEYS,
+        caTextSource = "applications",
+        caTextLiteral = "20",
+        rowHeight = 200,
+        previewScale = 1,
+        maxRowHeight = 340,
+        getSetting = view.get,
+        noHover = true,
+        noLabel = true,
+    }
+end
+
 -- The Spell Cooldown kind, and the Reactive Ability kind on the same art:
 -- the generic preview (the 15 s countdown and the bar fill) with the
 -- template's dark swipe over the icon.
@@ -2308,6 +2397,7 @@ local KIND_PREVIEWS = {
     reactive = CooldownPreviewOptions,
     missingbuff = MissingBuffPreviewOptions,
     weaponbuff = MissingBuffPreviewOptions,
+    itemstacks = ItemStacksPreviewOptions,
 }
 
 -- The preview options for one view, or nil while a kind that needs a spell
@@ -2316,6 +2406,7 @@ local KIND_PREVIEWS = {
 -- as its shape is chosen.
 local function PreviewOptions(view)
     if SAU().KindNeedsSpell(view.kind) and not view.spellId then return nil end
+    if SAU().KindNeedsItem(view.kind) and not view.itemId then return nil end
     return (KIND_PREVIEWS[view.kind] or GenericPreviewOptions)(view)
 end
 
@@ -2402,7 +2493,9 @@ end
 local function PositionSpellPrompt()
     local paneW = widgets.bottomLeft:GetWidth() or BOTTOM_LEFT_W
     local textW = widgets.spellExplainer:GetStringWidth() or 0
-    local pairW = textW + 8 + (widgets.spellBox:GetWidth() or 0)
+    -- The item prompt stands alone: its search box is over the grid.
+    local boxW = widgets.spellBox:IsShown() and (8 + (widgets.spellBox:GetWidth() or 0)) or 0
+    local pairW = textW + boxW
     widgets.spellExplainer:ClearAllPoints()
     if textW <= 0 or pairW > paneW - 16 then
         widgets.spellExplainer:SetPoint("TOPLEFT", widgets.bottomLeft, "TOPLEFT", 8, -20)
@@ -2411,19 +2504,28 @@ local function PositionSpellPrompt()
     end
 end
 
--- The spell region (explainer, ID box, chip, status, catalog) serves the
--- kinds that track a spell; a kind without one shows its note in its place.
-local function SetSpellRegionShown(shown)
-    widgets.spellExplainer:SetShown(shown)
-    widgets.spellBox:SetShown(shown)
-    widgets.statusText:SetShown(shown)
-    widgets.catalogHost:SetShown(shown)
-    if not shown then
+local SPELL_PROMPT = "Select a Spell to track from the CDM list below, or enter its ID:"
+local ITEM_PROMPT = "Select an Item from your bags to count:"
+
+-- The region serves three cases. "spell": the explainer, ID box, chip,
+-- status and catalog, for the kinds that track a spell. "item": the
+-- explainer, chip, status and bag grid, for the Item Stacks kind. "note": a
+-- kind with neither shows its note in their place.
+local function SetRegionMode(mode)
+    local spell, item = mode == "spell", mode == "item"
+    local picks = spell or item
+    widgets.spellExplainer:SetShown(picks)
+    widgets.spellExplainer:SetText(item and ITEM_PROMPT or SPELL_PROMPT)
+    widgets.spellBox:SetShown(spell)
+    widgets.statusText:SetShown(picks)
+    widgets.catalogHost:SetShown(spell)
+    widgets.itemHost:SetShown(item)
+    if not picks then
         widgets.chipIcon:Hide()
         widgets.chipName:Hide()
     end
-    widgets.kindNote:SetShown(not shown)
-    if shown then
+    widgets.kindNote:SetShown(not picks)
+    if picks then
         PositionSpellPrompt()
         C_Timer.After(0, PositionSpellPrompt)
     end
@@ -2435,13 +2537,14 @@ local function UpdateSpellRegion()
 
     local kind = ctx.kind()
     local spellKind = SAU().KindNeedsSpell(kind)
-    SetSpellRegionShown(spellKind)
-    if not spellKind then
+    local itemKind = SAU().KindNeedsItem(kind)
+    SetRegionMode(spellKind and "spell" or (itemKind and "item" or "note"))
+    if not spellKind and not itemKind then
         widgets.kindNote:SetText(KIND_NOTES[kind] or "")
         return
     end
 
-    if not widgets.spellBox:HasFocus() then
+    if spellKind and not widgets.spellBox:HasFocus() then
         local shownId
         if session.validated then
             shownId = session.validated.spellId
@@ -2451,8 +2554,16 @@ local function UpdateSpellRegion()
         widgets.spellBox:SetText(shownId and tostring(shownId) or "")
     end
 
-    local chipSpellId, chipLabel
-    if session.validated then
+    -- The chip: the picked spell or item. A tracker's item shows whether or
+    -- not the bags still hold it.
+    local chipSpellId, chipLabel, chipTexture
+    if itemKind then
+        local itemId = (tracker and tracker.itemId) or (session.pickedItem and session.pickedItem.itemId)
+        if itemId then
+            chipSpellId = itemId
+            chipLabel, chipTexture = SAU().DescribeItem(itemId)
+        end
+    elseif session.validated then
         chipSpellId = session.validated.spellId
         chipLabel = session.validated.name
     elseif tracker then
@@ -2460,7 +2571,7 @@ local function UpdateSpellRegion()
         chipLabel = SAU()._PlainSpellName(tracker.spellId)
     end
     if chipSpellId then
-        widgets.chipIcon:SetTexture(PlainSpellTexture(chipSpellId))
+        widgets.chipIcon:SetTexture(chipTexture or PlainSpellTexture(chipSpellId))
         widgets.chipName:SetText(chipLabel or "")
         PositionChip()
         widgets.chipIcon:Show()
@@ -2567,6 +2678,13 @@ local function RenderDynamic()
         needCatalogRefresh = false
         catalogKind = kind
         if cdmPicker then cdmPicker.Refresh(kind) end
+    elseif SAU().KindNeedsItem(kind) and (needCatalogRefresh or kind ~= catalogKind) then
+        -- The bags as they stand now; the grid's host must be shown before
+        -- the read, since the cells size from its measured width.
+        needCatalogRefresh = false
+        catalogKind = kind
+        widgets.itemHost:Show()
+        if itemPicker then itemPicker.Refresh() end
     end
     RenderTabs()
     RenderPreview()

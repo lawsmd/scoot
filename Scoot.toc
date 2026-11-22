@@ -125,6 +125,7 @@ core/components/scootauras/classpower.lua
 core/components/scootauras/pips.lua
 core/components/scootauras/classresource.lua
 core/components/scootauras/cooldown.lua
+core/components/scootauras/itemstacks.lua
 core/components/scootauras/stacks.lua
 core/components/scootauras/events.lua
 core/components/scootauras/importexport.lua
@@ -424,6 +425,7 @@ ui/v2/settings/cdm/CustomGroupsTab.lua
 ui/v2/settings/cdm/SpellbookOverlay.lua
 ui/v2/settings/scootauras/EditorTabs.lua
 ui/v2/settings/scootauras/CDMPicker.lua
+ui/v2/settings/scootauras/ItemPicker.lua
 ui/v2/settings/scootauras/SpecFlyout.lua
 ui/v2/settings/scootauras/GearFlyout.lua
 ui/v2/settings/scootauras/TitleCarousel.lua

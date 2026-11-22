@@ -268,12 +268,45 @@ function SAU.ClassTokenForSpec(specID)
     return (ok and type(token) == "string") and token or nil
 end
 
---- Spec IDs for a class token ("PRIEST"), in Blizzard's own order.
+--- Whether talent trees stand in for specs on this client (Forever: one
+-- specialization per class, three trees). See core/specs.lua, "Talent trees".
+function SAU.HasTreeAxis()
+    local Specs = addon.Specs
+    if not (Specs and Specs.HasTreeAxis) then return false end
+    local ok, on = pcall(Specs.HasTreeAxis)
+    return ok and on == true
+end
+
+--- Spec IDs for a class token ("PRIEST"), in Blizzard's own order. On the
+-- tree axis, the class's talent trees, when they resolve.
 function SAU.SpecIDsForClassToken(token)
     local Specs = addon.Specs
+    if SAU.HasTreeAxis() and Specs.TreeIDsForClass then
+        local ok, trees = pcall(Specs.TreeIDsForClass, token)
+        if ok and type(trees) == "table" and #trees > 0 then return trees end
+    end
     if not (Specs and Specs.SpecIDsForClass) then return {} end
     local ok, ids = pcall(Specs.SpecIDsForClass, token)
     return (ok and type(ids) == "table") and ids or {}
+end
+
+--- The id a new record names as its home and NamingSpec prefers: the
+-- winning talent tree on the tree axis, the current spec elsewhere.
+function SAU.CurrentLoadID()
+    local Specs = addon.Specs
+    if SAU.HasTreeAxis() and Specs.CurrentTreeID then
+        local ok, id = pcall(Specs.CurrentTreeID)
+        if ok and type(id) == "number" then return id end
+    end
+    return SAU.CurrentSpecID()
+end
+
+-- The trees the player counts as now, or nil off the tree axis.
+local function CurrentTreeSet()
+    local Specs = addon.Specs
+    if not (Specs and Specs.CurrentTrees) or not SAU.HasTreeAxis() then return nil end
+    local ok, set = pcall(Specs.CurrentTrees)
+    return (ok and type(set) == "table") and set or nil
 end
 
 --- Every spec of the player's own class, stamped onto records at create.
@@ -301,6 +334,19 @@ end
 function SAU.SpecName(specID)
     if type(specID) ~= "number" then return "?" end
     if specNameCache[specID] then return specNameCache[specID] end
+    if specID < 0 then
+        -- A talent tree. Not cached while unresolved: another class's tree
+        -- may read once a character of that class has logged in.
+        local Specs = addon.Specs
+        local tree = Specs and Specs.TreeInfo and Specs.TreeInfo(specID)
+        if tree and tree.name then
+            specNameCache[specID] = tree.name
+            return tree.name
+        end
+        local classID = Specs and Specs.ClassIDForTree and Specs.ClassIDForTree(specID)
+        local className = classID and GetClassInfo and GetClassInfo(classID)
+        return tostring(className or "Class") .. " tree " .. tostring((-specID) % 100)
+    end
     local getter = _G.GetSpecializationInfoByID
     if type(getter) == "function" then
         local ok, _, name = pcall(getter, specID)
@@ -329,14 +375,18 @@ end
 --- Whether `record` (a tracker or a group) may load in the current spec. Fails
 -- closed: an empty list loads nowhere, and an unresolved spec during early login
 -- blocks everything until the PLAYER_ENTERING_WORLD and spec-change passes
--- re-run activation.
+-- re-run activation. On the tree axis a listed tree loads while the player
+-- counts as it, and a bare class spec (a record no character of that class
+-- has migrated yet) loads on any build.
 function SAU.SpecAllows(record)
     local specs = record and record.specs
     if type(specs) ~= "table" or #specs == 0 then return false end
     local current = SAU.CurrentSpecID()
-    if not current then return false end
+    local trees = CurrentTreeSet()
+    if not current and not trees then return false end
     for _, id in ipairs(specs) do
         if id == current then return true end
+        if trees and trees[id] then return true end
     end
     return false
 end
@@ -350,8 +400,10 @@ function SAU.NamingSpec(specs, homeSpec)
     if type(specs) ~= "table" or #specs == 0 then return nil end
     local listed = {}
     for _, id in ipairs(specs) do listed[id] = true end
-    local current = SAU.CurrentSpecID()
+    local current = SAU.CurrentLoadID()
     if current and listed[current] then return current end
+    local spec = SAU.CurrentSpecID()
+    if spec and listed[spec] then return spec end
     if homeSpec and listed[homeSpec] then return homeSpec end
     return specs[1]
 end
@@ -380,6 +432,29 @@ end
 -- which has no cooldown to show.
 SAU.CharacterKnowsSpell = CharacterKnowsSpell
 
+-- Every active, castable spell item in the player's spellbook, in book
+-- order, to fn(item). The General line only when `withGeneral`. Throws where
+-- the spellbook is absent or mid-load.
+local function ForEachBookSpell(withGeneral, fn)
+    local book = C_SpellBook
+    local general = Enum.SpellBookSkillLineIndex and Enum.SpellBookSkillLineIndex.General or 1
+    local bank = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or 0
+    local spell = Enum.SpellBookItemType and Enum.SpellBookItemType.Spell or 1
+    for line = 1, book.GetNumSpellBookSkillLines() do
+        local info = (withGeneral or line ~= general) and book.GetSpellBookSkillLineInfo(line) or nil
+        if info and not info.isGuild and not info.shouldHide and info.offSpecID == nil then
+            local first = (info.itemIndexOffset or 0) + 1
+            for slot = first, first + (info.numSpellBookItems or 0) - 1 do
+                local item = book.GetSpellBookItemInfo(slot, bank)
+                if item and item.itemType == spell and not item.isPassive and not item.isOffSpec
+                    and type(item.actionID) == "number" then
+                    fn(item)
+                end
+            end
+        end
+    end
+end
+
 --- Every active, castable spell in the class's skill lines, appended to
 -- `out` by its base id (a read on a spell resolves the override). A later
 -- entry under a name takes the earlier one's place, so the highest rank
@@ -387,31 +462,52 @@ SAU.CharacterKnowsSpell = CharacterKnowsSpell
 -- a caller runs it under pcall and keeps what it had. The All Cooldowns
 -- group (bonus.lua) and the Reactive Ability picker both list from this.
 function SAU.WalkSpellbook(out)
-    local book = C_SpellBook
-    local general = Enum.SpellBookSkillLineIndex and Enum.SpellBookSkillLineIndex.General or 1
-    local bank = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or 0
-    local spell = Enum.SpellBookItemType and Enum.SpellBookItemType.Spell or 1
     local slotOf = {}
-    for line = 1, book.GetNumSpellBookSkillLines() do
-        local info = line ~= general and book.GetSpellBookSkillLineInfo(line) or nil
-        if info and not info.isGuild and not info.shouldHide and info.offSpecID == nil then
-            local first = (info.itemIndexOffset or 0) + 1
-            for slot = first, first + (info.numSpellBookItems or 0) - 1 do
-                local item = book.GetSpellBookItemInfo(slot, bank)
-                if item and item.itemType == spell and not item.isPassive and not item.isOffSpec
-                    and type(item.actionID) == "number" then
-                    local name = item.name
-                    local at = type(name) == "string" and slotOf[name] or nil
-                    if at then
-                        out[at] = item.actionID
-                    else
-                        out[#out + 1] = item.actionID
-                        if type(name) == "string" then slotOf[name] = #out end
-                    end
-                end
-            end
+    ForEachBookSpell(false, function(item)
+        local name = item.name
+        local at = type(name) == "string" and slotOf[name] or nil
+        if at then
+            out[at] = item.actionID
+        else
+            out[#out + 1] = item.actionID
+            if type(name) == "string" then slotOf[name] = #out end
         end
-    end
+    end)
+end
+
+-- Spell name -> the id the spellbook lists last under it, General included.
+-- nil until first asked for, and again after SPELLS_CHANGED, which fires when
+-- a trainer teaches a rank.
+local rankByName = nil
+
+addon.Events.On("ScootAurasRanks", "SPELLS_CHANGED", function() rankByName = nil end)
+
+local function RankMap()
+    if rankByName then return rankByName end
+    local map = {}
+    local ok = pcall(ForEachBookSpell, true, function(item)
+        if type(item.name) == "string" then map[item.name] = item.actionID end
+    end)
+    -- A book read mid-load is not cached: the next ask tries again.
+    if ok then rankByName = map end
+    return map
+end
+
+--- The rank of a spell this character casts now. A client with spell ranks
+-- teaches each rank under its own id, and the action bar moves to the new
+-- one; a tracker stores the id it was picked with, so every read goes
+-- through here. The spellbook's last entry under the spell's name is the
+-- rank, the rule WalkSpellbook keeps. Returns `spellId` itself when no other
+-- known id carries its name, which is every spell on a client with no ranks.
+-- The store is account-wide, so the answer is per character and never
+-- written back.
+function SAU.CurrentRank(spellId)
+    if type(spellId) ~= "number" or not (C_Spell and C_Spell.GetSpellName) then return spellId end
+    local ok, name = pcall(C_Spell.GetSpellName, spellId)
+    if not ok or type(name) ~= "string" or issecretvalue(name) or name == "" then return spellId end
+    local id = RankMap()[name]
+    if type(id) == "number" and id ~= spellId and CharacterKnowsSpell(id) then return id end
+    return spellId
 end
 
 --- Whether this character has a spell: known, in its spellbook, or listed by
@@ -568,6 +664,60 @@ function SAU.ResolvePendingSpecStamps()
     return resolved
 end
 
+--- Moves records from a class's one specialization to its talent trees, on
+-- the tree axis only. A class spec id becomes every tree of that class, so
+-- the record keeps loading on any build until the fly-out narrows it. A
+-- class whose trees this character cannot read keeps its spec id, which
+-- SpecAllows treats as any build, until a character of that class logs in.
+-- Idempotent, so it runs at every world pass and talent change with no
+-- schema version. Returns the number of records rewritten.
+function SAU.ResolveTreeStamps()
+    if not SAU.HasTreeAxis() then return 0 end
+    local Specs = addon.Specs
+    local store = SAU.GetStore()
+    if not store then return 0 end
+    local _, byId = Specs.Buckets()
+    local treesForSpec = {}
+    local function TreesFor(id)
+        if treesForSpec[id] == nil then
+            local entry = byId and byId[id]
+            local trees = entry and Specs.TreesForClass(entry.classID) or {}
+            local ids = {}
+            for _, tree in ipairs(trees) do ids[#ids + 1] = tree.id end
+            treesForSpec[id] = ids
+        end
+        return treesForSpec[id]
+    end
+    local rewritten = 0
+    local function Visit(record)
+        if type(record) ~= "table" or type(record.specs) ~= "table" then return end
+        local out, changed = {}, false
+        for _, id in ipairs(record.specs) do
+            local trees = type(id) == "number" and id > 0 and TreesFor(id) or nil
+            if trees and #trees > 0 then
+                for _, tree in ipairs(trees) do out[#out + 1] = tree end
+                changed = true
+            else
+                out[#out + 1] = id
+            end
+        end
+        if changed then
+            record.specs = NormalizeSpecs(out)
+            if type(record.homeSpec) == "number" and record.homeSpec > 0 then
+                local trees = TreesFor(record.homeSpec)
+                if #trees > 0 then record.homeSpec = trees[1] end
+            end
+            rewritten = rewritten + 1
+        end
+    end
+    for _, record in pairs(store.trackers or {}) do Visit(record) end
+    for _, record in pairs(store.groups or {}) do Visit(record) end
+    if rewritten > 0 and SAU.Engine and SAU.Engine.Record then
+        SAU.Engine.Record("treestamp", tostring(rewritten))
+    end
+    return rewritten
+end
+
 --------------------------------------------------------------------------------
 -- Content validation
 --------------------------------------------------------------------------------
@@ -582,10 +732,12 @@ end
 -- that the game unlocks on a trigger (cooldown.lua draws it).
 -- weaponbuff: the reminder while a wielded weapon carries no temporary
 -- enchant, a poison or a stone (weaponbuff.lua reads it, missing.lua draws it).
+-- itemstacks: how many of one item the bags hold, as a count on the item's
+-- icon (itemstacks.lua).
 SAU.VALID_KINDS = {
     buff = true, debuff = true, buffstacks = true, debuffstacks = true,
     missingbuff = true, classpower = true, classresource = true, cooldown = true,
-    reactive = true, weaponbuff = true,
+    reactive = true, weaponbuff = true, itemstacks = true,
 }
 
 -- Shapes per kind. Buff/debuff trackers display the aura; a missing-buff
@@ -610,6 +762,8 @@ SAU.VALID_SHAPES_BY_KIND = {
     cooldown    = { icon = true, bar = true, vbar = true },
     reactive    = { icon = true },
     weaponbuff  = { icon = true, text = true, icontext = true },
+    -- The item's icon carrying the count.
+    itemstacks  = { icon = true },
 }
 -- Union, for callers that only need "is this a shape at all".
 SAU.VALID_SHAPES = { icon = true, bar = true, vbar = true, shape = true, text = true, icontext = true, icons = true }
@@ -664,6 +818,7 @@ SAU.VALID_UNITS = {
     cooldown    = { player = true },
     reactive    = { player = true },
     weaponbuff  = { weapons = true, mainhand = true, offhand = true },
+    itemstacks  = { player = true },
 }
 
 -- Per-kind traits the engine and the editor branch on, so no site outside
@@ -682,6 +837,9 @@ SAU.VALID_UNITS = {
 -- `reminder`: missing.lua draws the kind, the icon and text that show while
 -- something is absent. The missing-buff kind gates it by an engine-sized
 -- container; the Weapon Buff kind by a plain read, with no container at all.
+-- `item`: the record carries an itemId in place of a spellId, and the editor
+-- picks it from the bags (itemstacks.lua draws the kind). Its `showWhen` is
+-- the rule for a count of 0.
 local KIND_TRAITS = {
     buff        = { spell = true,  container = true,  gated = true,  polarity = "HELPFUL", measure = "duration" },
     debuff      = { spell = true,  container = true,  gated = true,  polarity = "HARMFUL", measure = "duration" },
@@ -694,6 +852,7 @@ local KIND_TRAITS = {
     reactive    = { spell = true,  container = false, gated = false, showWhen = true, cooldownArt = true,
                     usable = true },
     weaponbuff  = { spell = false, container = false, gated = false, reminder = true },
+    itemstacks  = { spell = false, container = false, gated = false, showWhen = true, item = true },
 }
 
 -- Auto names for the kinds with no spell to name them after: a string, or a
@@ -710,6 +869,8 @@ local KIND_AUTO_NAMES = {
         return CR and CR.NameForSpecs(specs, homeSpec) or "Class Resource"
     end,
     weaponbuff = "Weapon Buff",
+    -- The name of a record with no item; DisplayName names the rest live.
+    itemstacks = "Item Stacks",
 }
 -- What those kinds stored before they were named live; dropped at load.
 local LEGACY_AUTO_NAMES = { classpower = "Class Power", classresource = "Class Resource" }
@@ -717,6 +878,12 @@ local LEGACY_AUTO_NAMES = { classpower = "Class Power", classresource = "Class R
 function SAU.KindNeedsSpell(kind)
     local traits = KIND_TRAITS[kind]
     return traits == nil or traits.spell ~= false
+end
+
+--- The kinds whose record carries an itemId (itemstacks.lua).
+function SAU.KindNeedsItem(kind)
+    local traits = KIND_TRAITS[kind]
+    return traits ~= nil and traits.item == true
 end
 
 function SAU.KindOwnsContainer(kind)
@@ -825,12 +992,15 @@ function SAU.DefaultShapeForKind(kind)
     return "icon"
 end
 
-function SAU.ValidateContent(spellId, kind, unit, shape)
+function SAU.ValidateContent(spellId, kind, unit, shape, itemId)
     if not SAU.VALID_KINDS[kind] then
-        return nil, "kind must be buff, debuff, buffstacks, debuffstacks, missingbuff, classpower, classresource, cooldown, reactive, or weaponbuff"
+        return nil, "kind must be buff, debuff, buffstacks, debuffstacks, missingbuff, classpower, classresource, cooldown, reactive, weaponbuff, or itemstacks"
     end
     if SAU.KindNeedsSpell(kind) and (type(spellId) ~= "number" or spellId <= 0) then
         return nil, "invalid spell ID"
+    end
+    if SAU.KindNeedsItem(kind) and (type(itemId) ~= "number" or itemId <= 0) then
+        return nil, "invalid item ID"
     end
     local units = SAU.VALID_UNITS[kind]
     if not units[unit] then return nil, kind .. " cannot target unit '" .. tostring(unit) .. "'" end
@@ -961,10 +1131,13 @@ end
 -- secrecy state. On the Reactive Ability kind: only while the spell is
 -- usable and off cooldown, or always. Stored explicitly on both kinds, so
 -- the editor row always carries a value; nil reads as the kind's fallback.
+-- On the Item Stacks kind the same field answers a count of 0: the icon as
+-- it is, the icon gray, or nothing ("held": shown only while one is held).
 -- Every other kind stores nil.
 local SHOW_WHEN_BY_KIND = {
     cooldown = { fallback = "always", always = true, oncooldown = true, ready = true },
     reactive = { fallback = "usable", usable = true, always = true },
+    itemstacks = { fallback = "always", always = true, desat = true, held = true },
 }
 
 --- Whether a kind offers a "Show it..." token.
@@ -1001,6 +1174,9 @@ function SAU.SlotSource(tracker)
     if not tracker then return "fixed" end
     local kind = tracker.kind
     if SAU.KindIsReminder(kind) then return "missing" end
+    -- The bag count is plain, so an item hidden at 0 gives its slot up at
+    -- layout (ItemStacks.HoldsSlot) and needs no bar.
+    if SAU.KindNeedsItem(kind) then return "fixed" end
     if SAU.KindHasShowWhen(kind) then
         return SAU.ShowWhenFor(tracker) == "always" and "fixed" or "bool"
     end
@@ -1203,6 +1379,8 @@ function SAU.DefaultSettings()
         missingSuffix           = { type = "addon", default = false },
         blinkWhenShown          = { type = "addon", default = false },
         clickToCast             = { type = "addon", default = true },
+        -- Item Stacks kind (itemstacks.lua): whether a click uses the item.
+        clickToUse              = { type = "addon", default = true },
         -- Class Power kind (classpower.lua): the number as a percentage, the
         -- bar's interpolation, and the number's color mode (default is white,
         -- power the class power color, custom the textColor tint; the aura
@@ -1659,6 +1837,26 @@ function SAU.DropStoredAutoNames()
     end
 end
 
+--- Name and icon (fileID) for a stored item ID. The name falls back to
+-- "Item <id>" while the item's data is not loaded, the icon to the question
+-- mark.
+function SAU.DescribeItem(itemId)
+    local name, icon
+    if type(itemId) == "number" and C_Item then
+        if C_Item.GetItemNameByID then
+            local ok, iname = pcall(C_Item.GetItemNameByID, itemId)
+            if ok and type(iname) == "string" and not issecretvalue(iname) and iname ~= "" then
+                name = iname
+            end
+        end
+        if C_Item.GetItemIconByID then
+            local ok, iicon = pcall(C_Item.GetItemIconByID, itemId)
+            if ok then icon = PlainNumber(iicon) end
+        end
+    end
+    return name or ("Item " .. tostring(itemId)), icon or 134400
+end
+
 --- Icon fileID for a stored spell ID (see DescribeSpell).
 function SAU._SpellIcon(spellId)
     local _, icon = SAU.DescribeSpell(spellId)
@@ -1671,6 +1869,10 @@ end
 function SAU.StaticIcon(tracker)
     if tracker and tracker.kind == "weaponbuff" then
         return SAU.WeaponBuff and SAU.WeaponBuff.Icon(tracker.unit) or nil
+    end
+    if tracker and SAU.KindNeedsItem(tracker.kind) then
+        local _, icon = SAU.DescribeItem(tracker.itemId)
+        return icon
     end
     return SAU._SpellIcon(tracker and tracker.spellId)
 end
@@ -1685,6 +1887,10 @@ function SAU.TrackerIcon(tracker)
         -- Falls through to the crest on a character with that hand empty.
         local weapon = SAU.WeaponBuff and SAU.WeaponBuff.Icon(tracker.unit)
         if weapon then return weapon end
+    end
+    if tracker and SAU.KindNeedsItem(tracker.kind) then
+        local _, icon = SAU.DescribeItem(tracker.itemId)
+        return icon
     end
     if tracker and not SAU.KindNeedsSpell(tracker.kind) then
         local token = SAU.ClassTokenForSpec(SAU.NamingSpec(tracker.specs, tracker.homeSpec))
@@ -1765,7 +1971,8 @@ function SAU.CreateTracker(spec)
     local spellId = SAU.KindNeedsSpell(kind) and tonumber(spec and spec.spellId) or nil
     local unit = spec and spec.unit or SAU.DefaultUnitForKind(kind)
     local shape = spec and spec.shape or SAU.DefaultShapeForKind(kind)
-    local ok, err = SAU.ValidateContent(spellId, kind, unit, shape)
+    local itemId = SAU.KindNeedsItem(kind) and tonumber(spec and spec.itemId) or nil
+    local ok, err = SAU.ValidateContent(spellId, kind, unit, shape, itemId)
     if not ok then return nil, err end
 
     local store = SAU.EnsureStore()
@@ -1773,12 +1980,13 @@ function SAU.CreateTracker(spec)
 
     local trackerId = AllocateId(store)
     store.trackers[trackerId] = {
+        itemId = itemId,
         -- Every spec of this character's class. The aura is listed on every
         -- character on the account and loads only where its specs say.
         specs = SAU.DefaultSpecsForPlayer(),
         -- The spec this character is in: a kind with no spell is named and
         -- crested after it where the list does not carry the viewer's spec.
-        homeSpec = SAU.CurrentSpecID(),
+        homeSpec = SAU.CurrentLoadID(),
         spellId = spellId,
         kind = kind,
         unit = unit,
@@ -1895,9 +2103,12 @@ function SAU.SetTrackerContent(trackerId, changes)
     if not shapes or not shapes[shape] then
         shape = SAU.DefaultShapeForKind(kind)
     end
-    local ok, err = SAU.ValidateContent(spellId, kind, unit, shape)
+    -- The item belongs to the kind that reads it; a flip away drops it.
+    local itemId = SAU.KindNeedsItem(kind) and (tonumber(changes.itemId) or tracker.itemId) or nil
+    local ok, err = SAU.ValidateContent(spellId, kind, unit, shape, itemId)
     if not ok then return nil, err end
 
+    tracker.itemId = itemId
     local oldSpellId = tracker.spellId
     local oldShape = tracker.shape
     local oldKind = tracker.kind
@@ -2002,13 +2213,14 @@ function SAU.DuplicateTracker(trackerId, exact)
         local playerClass = addon.GetClassTokenForUnit and addon.GetClassTokenForUnit("player") or nil
         if playerClass and not SAU.SpecsListClass(source.specs, playerClass) then
             specs = SAU.DefaultSpecsForPlayer()
-            homeSpec = SAU.CurrentSpecID()
+            homeSpec = SAU.CurrentLoadID()
         end
     end
 
     local newId = AllocateId(store)
     store.trackers[newId] = {
         spellId = source.spellId,
+        itemId = source.itemId,
         kind = source.kind,
         unit = source.unit,
         shape = source.shape,
@@ -2148,7 +2360,12 @@ end
 --- Display name shared by the editor title, its carousel, and the list rows.
 function SAU.DisplayName(tracker)
     if not tracker then return "" end
-    return tracker.name or SAU.AutoName(tracker.kind, tracker.spellId, tracker.specs, tracker.homeSpec)
+    if tracker.name then return tracker.name end
+    -- An Item Stacks tracker is named after its item, read live.
+    if SAU.KindNeedsItem(tracker.kind) and tracker.itemId then
+        return (SAU.DescribeItem(tracker.itemId))
+    end
+    return SAU.AutoName(tracker.kind, tracker.spellId, tracker.specs, tracker.homeSpec)
 end
 
 --------------------------------------------------------------------------------
@@ -2451,6 +2668,7 @@ function SAU.ReconcileForActiveProfile(reason)
     -- Cheap when nothing is pending, and the PEW pass is skipped entirely while
     -- the module is off, so this is the second chance after it is turned on.
     SAU.ResolvePendingSpecStamps()
+    SAU.ResolveTreeStamps()
     SAU.ReconcileActivation("reconcile:" .. tostring(reason))
     Engine.ApplyPositionsForActiveLayout()
     if Engine.Record then Engine.Record("reconcile", tostring(reason)) end

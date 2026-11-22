@@ -135,7 +135,8 @@ local KIND_LABELS = {
     buffstacks = "Buff Stacks", debuffstacks = "Debuff Stacks",
     missingbuff = "Missing Buff", weaponbuff = "Weapon Buff",
     classpower = "Class Power", classresource = "Class Resource",
-    cooldown = "Spell Cooldown", reactive = "Reactive Ability",
+    cooldown = "Spell Cooldown", reactive = "Reactive Ability (Proc)",
+    itemstacks = "Item Stacks",
 }
 -- A Weapon Buff tracker's units are the hands it watches.
 local UNIT_LABELS = {
@@ -567,6 +568,11 @@ local function TrackerMatches(SAU, tracker, query)
     if tracker.spellId and SAU.KindNeedsSpell(tracker.kind) then
         if Norm((SAU.DescribeSpell(tracker.spellId))):find(query, 1, true) then return true end
         if tostring(tracker.spellId):find(query, 1, true) then return true end
+    end
+    -- An Item Stacks tracker also matches on its item's name and ID digits.
+    if tracker.itemId and SAU.KindNeedsItem(tracker.kind) then
+        if Norm((SAU.DescribeItem(tracker.itemId))):find(query, 1, true) then return true end
+        if tostring(tracker.itemId):find(query, 1, true) then return true end
     end
     return false
 end

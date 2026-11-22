@@ -448,6 +448,7 @@ SAU._ApplyIconSwipe = ApplyIconSwipe
 local function ScootWritesText(tracker, source)
     if SAU.KindIsReminder(tracker.kind) then return source == "name" end
     if tracker.kind == "classpower" then return source == "duration" end
+    if SAU.KindNeedsItem(tracker.kind) then return source == "applications" end
     return false
 end
 
@@ -882,6 +883,7 @@ end
 local SHELL_GATED_KINDS = {
     buff = true, debuff = true, buffstacks = true, debuffstacks = true,
     classpower = true, classresource = true, cooldown = true, reactive = true,
+    itemstacks = true,
 }
 
 -- Grouped visuals live under the group frame; the shell stays hidden and
@@ -967,6 +969,7 @@ local function ApplyStyling(trackerId, tracker)
         if SAU.ClassPower then SAU.ClassPower.Release(trackerId, state.entry) end
         if SAU.ClassResource then SAU.ClassResource.Release(trackerId, state.entry) end
         if SAU.Cooldown then SAU.Cooldown.Release(trackerId, state.entry) end
+        if SAU.ItemStacks then SAU.ItemStacks.Release(trackerId, state.entry) end
         if grouped and SAU.Groups then SAU.Groups.RequestReflow() end
         return
     end
@@ -1016,6 +1019,10 @@ local function ApplyStyling(trackerId, tracker)
     -- Spell Cooldown (cooldown.lua): the same shape, fed by duration objects.
     if SAU.Cooldown then
         SAU.Cooldown.Sync(trackerId, tracker, state)
+    end
+    -- Item Stacks (itemstacks.lua): the same shape, fed by the bag count.
+    if SAU.ItemStacks then
+        SAU.ItemStacks.Sync(trackerId, tracker, state)
     end
     -- Missing-state underlay (underlay.lua): Scoot-owned art on the visual,
     -- so it repaints here even while ApplyAll queues behind the structural

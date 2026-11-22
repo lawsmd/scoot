@@ -740,6 +740,7 @@ function Engine.ShowEditModePreview(trackerId, tracker, state)
         if SAU.Underlay then SAU.Underlay.UpdateGate(trackerId) end
         if SAU.ClassResource then SAU.ClassResource.UpdateGate(trackerId) end
         if SAU.Cooldown then SAU.Cooldown.UpdateGate(trackerId) end
+        if SAU.ItemStacks then SAU.ItemStacks.UpdateGate(trackerId) end
         return
     end
 
@@ -865,5 +866,8 @@ function Engine.HideEditModePreview(state)
     end
     if SAU.Cooldown and entry.occupantId then
         SAU.Cooldown.UpdateGate(entry.occupantId)
+    end
+    if SAU.ItemStacks and entry.occupantId then
+        SAU.ItemStacks.UpdateGate(entry.occupantId)
     end
 end

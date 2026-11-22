@@ -556,6 +556,38 @@ local function HostDump()
     push(("Specs.Buckets(): %d classes, %d specs"):format(#classes, specCount))
     push("")
 
+    push("--- Talent trees ---")
+    push("Tree axis: " .. tostring(Specs and Specs.HasTreeAxis and Specs.HasTreeAxis()))
+    if Specs and Specs.ReadTrees then
+        -- Both counts side by side: whether the group currencies carry
+        -- per-tree points is still to be seen on the client.
+        local ok, reading = pcall(Specs.ReadTrees, true)
+        if not ok then
+            push("ReadTrees: error " .. tostring(reading))
+        elseif not reading then
+            push("ReadTrees: no reading (no trees for this class, or no active config)")
+        else
+            push(("Spec group: %s, config: %s, held tie winner: %s"):format(
+                tostring(reading.group), tostring(reading.configID), tostring(reading.held)))
+            for _, tree in ipairs(reading.trees) do
+                local currency = reading.currency and reading.currency[tree.groupID]
+                local nodes = reading.nodes and reading.nodes[tree.groupID]
+                push(("  %d '%s' group=%s tree=%s currency=%s nodes=%s%s"):format(
+                    tree.id, tostring(tree.name), tostring(tree.groupID), tostring(tree.treeID),
+                    tostring(currency), tostring(nodes), reading.set[tree.id] and "  <- counts" or ""))
+            end
+            push("Winner: " .. tostring(reading.winner) .. (reading.winner and "" or " (no points: every tree)"))
+        end
+    end
+    for _, entry in ipairs(classes) do
+        local trees = Specs.TreesForClass and Specs.TreesForClass(entry.classID) or {}
+        local names = {}
+        for _, tree in ipairs(trees) do names[#names + 1] = tostring(tree.name) end
+        push(("  %s: %s"):format(tostring(entry.name),
+            #names > 0 and table.concat(names, ", ") or "trees unreadable"))
+    end
+    push("")
+
     push("--- Cooldown Manager ---")
     push("C_CooldownViewer: " .. tostring(C_CooldownViewer ~= nil))
     local available = _G.IsCooldownViewerAvailable
@@ -615,6 +647,13 @@ local function SpecsDump()
         table.insert(named, id .. "=" .. SAU.SpecName(id))
     end
     push("This class: " .. ((#named > 0) and table.concat(named, ", ") or "(not loaded)"))
+    local trees = SAU.HasTreeAxis() and addon.Specs.CurrentTrees() or nil
+    if SAU.HasTreeAxis() then
+        local counted = {}
+        for id in pairs(trees or {}) do table.insert(counted, id .. "=" .. SAU.SpecName(id)) end
+        table.sort(counted)
+        push("Counts as tree: " .. ((#counted > 0) and table.concat(counted, ", ") or "(not read yet)"))
+    end
     push("")
 
     local function reason(record)
@@ -623,9 +662,10 @@ local function SpecsDump()
             return "migration stamp pending (" .. tostring(record._pendingSpecClass) .. ")"
         end
         if type(specs) ~= "table" or #specs == 0 then return "no specs (loads nowhere)" end
-        if not current then return "current spec unknown" end
+        if not current and not trees then return "current spec unknown" end
         for _, id in ipairs(specs) do
             if id == current then return "match" end
+            if trees and trees[id] then return "tree match" end
         end
         return "blocked"
     end
@@ -1137,7 +1177,7 @@ local VALID_SHAPES = { icon = true, bar = true, vbar = true, shape = true, text 
 local VALID_KINDS = {
     buff = true, debuff = true, buffstacks = true, debuffstacks = true,
     missingbuff = true, classpower = true, classresource = true, cooldown = true,
-    reactive = true, weaponbuff = true,
+    reactive = true, weaponbuff = true, itemstacks = true,
 }
 
 local Commands = addon.Commands
@@ -1310,8 +1350,8 @@ addon:RegisterDebugCommand({
         { word = "host", help = "the host in effect: brand, tokens, store, spec axis, Cooldown Manager, saved variable", fn = HostDump },
         { word = "catalog", help = "every picker cell: shown name, stored base", fn = CatalogDump },
         { word = "log", help = "probe log", fn = DumpLog },
-        { word = "add", usage = "add <spellId|classpower|classresource|weaponbuff> [player|group|target|focus|weapons|mainhand|offhand] [buff|debuff|buffstacks|debuffstacks|missingbuff|cooldown|reactive] [icon|bar|vbar|shape|text|icontext|icons]",
-          help = "create a tracker; the arguments after the first are order-free", fn = function(a1, a2, a3, a4)
+        { word = "add", usage = "add <spellId|itemId|classpower|classresource|weaponbuff> [player|group|target|focus|weapons|mainhand|offhand] [buff|debuff|buffstacks|debuffstacks|missingbuff|cooldown|reactive|itemstacks] [icon|bar|vbar|shape|text|icontext|icons]",
+          help = "create a tracker; the arguments after the first are order-free, and with itemstacks the number is an item", fn = function(a1, a2, a3, a4)
             local spellId = tonumber(a1)
             local unit, shape, kind = nil, nil, "buff"
             for _, a in ipairs({ lc(a1), lc(a2), lc(a3), lc(a4) }) do
@@ -1321,17 +1361,22 @@ addon:RegisterDebugCommand({
             end
             -- A kind with no spell (classpower, classresource) takes the kind word first.
             if not spellId and addon.ScootAuras.KindNeedsSpell(kind) then return Commands.USAGE end
+            local itemId
+            if addon.ScootAuras.KindNeedsItem(kind) then
+                if not spellId then return Commands.USAGE end
+                itemId, spellId = spellId, nil
+            end
             unit = unit or addon.ScootAuras.DefaultUnitForKind(kind)
             shape = shape or addon.ScootAuras.DefaultShapeForKind(kind)
             local trackerId, err = addon.ScootAuras.CreateTracker({
                 -- Ungated on purpose: a probe tracker that stays invisible until
                 -- you pull something reads as a broken probe.
-                spellId = spellId, kind = kind, unit = unit, shape = shape,
+                spellId = spellId, itemId = itemId, kind = kind, unit = unit, shape = shape,
                 onlyInCombat = false,
             })
             if trackerId then
-                addon:Print((Title("t%d created: spell %s (%s on %s as %s)")):format(
-                    trackerId, tostring(spellId), kind, unit, shape))
+                addon:Print((Title("t%d created: %s %s (%s on %s as %s)")):format(
+                    trackerId, itemId and "item" or "spell", tostring(itemId or spellId), kind, unit, shape))
                 if not addon.ScootAuras.Engine.CanDoStructuralWork() then
                     addon:Print("Wiring queued; it applies when combat or instance restrictions end.")
                 end
@@ -1448,6 +1493,12 @@ addon:RegisterDebugCommand({
             local trackerId = tonumber(a1)
             if not trackerId or not SAU.Cooldown then return Commands.USAGE end
             addon.DebugShowWindow(Title("Spell Cooldown t") .. trackerId, SAU.Cooldown.DebugInfo(trackerId))
+        end },
+        { word = "item", usage = "item <id>", help = "item stacks tracker: the item, the bag count read, the rule for a count of 0, last paint", fn = function(a1)
+            local SAU = addon.ScootAuras
+            local trackerId = tonumber(a1)
+            if not trackerId or not SAU.ItemStacks then return Commands.USAGE end
+            addon.DebugShowWindow(Title("Item Stacks t") .. trackerId, SAU.ItemStacks.DebugInfo(trackerId))
         end },
         { word = "slots", usage = "slots [on|off]", help = "group slots that follow state: off lays every group out on its plain chain for the session; the chain's state is in list",
           fn = function(a1)

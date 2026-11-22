@@ -382,6 +382,10 @@ local function ShowCellTooltip(cell, entry)
     GameTooltip:Show()
 end
 
+-- One grid cell: the icon over a two-line name. An entry may carry its own
+-- `tooltip(cell, entry)` in place of the spell tooltip and a `badge` drawn on
+-- the icon's corner (the item picker's bag count). The click hands over the
+-- entry's spell id and the entry.
 local function CreateCell(parent, entry, onPick)
     local theme = addon.UI and addon.UI.Theme
     local cell = CreateFrame("Button", nil, parent)
@@ -414,19 +418,34 @@ local function CreateCell(parent, entry, onPick)
     name:SetText(entry.name)
     name:SetTextColor(0.85, 0.85, 0.85, 1)
 
+    if entry.badge then
+        local badge = cell:CreateFontString(nil, "OVERLAY")
+        addon.UI.Theme:ApplyFont(badge, "desc")
+        badge:SetShadowOffset(1, -1)
+        badge:SetShadowColor(0, 0, 0, 1)
+        badge:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 1, 0)
+        badge:SetText(entry.badge)
+        badge:SetTextColor(1, 1, 1, 1)
+    end
+
     cell:SetScript("OnEnter", function()
         hover:Show()
         hoveredCell = cell
-        ShowCellTooltip(cell, entry)
+        local tooltip = entry.tooltip or ShowCellTooltip
+        tooltip(cell, entry)
     end)
     cell:SetScript("OnLeave", function()
         hover:Hide()
         if hoveredCell == cell then hoveredCell = nil end
         GameTooltip:Hide()
     end)
-    cell:SetScript("OnClick", function() onPick(entry.spellId) end)
+    cell:SetScript("OnClick", function() onPick(entry.spellId, entry) end)
     return cell
 end
+
+-- Shared with the item picker (ItemPicker.lua), whose cells are these.
+Picker.CreateCell = CreateCell
+Picker.CELL_W, Picker.CELL_H = CELL_W, CELL_H
 
 --------------------------------------------------------------------------------
 -- Public: attach the picker to a region

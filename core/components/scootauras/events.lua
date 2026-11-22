@@ -63,6 +63,8 @@ local function InitializeFromProfile()
     -- Records migrated from the per-profile stores carry a class token instead
     -- of a spec list, because the migration runs before class data is loaded.
     SAU.ResolvePendingSpecStamps()
+    -- On Forever, a class's one spec moves to its talent trees.
+    SAU.ResolveTreeStamps()
     SAU.DropStoredAutoNames()
     -- Claims only what loads in this character's current spec; the rest is
     -- listed under Not Loaded and holds no container.
@@ -113,6 +115,9 @@ local SAU_EVENTS = {
     "SPELL_UPDATE_COOLDOWN",
     "SPELL_UPDATE_CHARGES",
     "PLAYER_TALENT_UPDATE",
+    -- Talent trees standing in for specs (Forever): a dual-spec swap. The
+    -- talent and trait events above carry a respec or a point spent.
+    "ACTIVE_TALENT_GROUP_CHANGED",
     -- The Reactive Ability kind (cooldown.lua): the one signal that a spell
     -- with no aura became castable or stopped being so. No payload
     -- (SpellBookDocumentation.lua), so the handler re-reads each live
@@ -125,11 +130,67 @@ local SAU_EVENTS = {
     "WEAPON_ENCHANT_CHANGED",
     "WEAPON_SLOT_CHANGED",
     "PLAYER_EQUIPMENT_CHANGED",
+    -- The Item Stacks kind (itemstacks.lua): the bags settled after a change,
+    -- and an item's data arrived (itemID in arg1), which names a tracker
+    -- whose item was not loaded.
+    "BAG_UPDATE_DELAYED",
+    "ITEM_DATA_LOAD_RESULT",
 }
 
 local specResolvePending = false
 local overrideResolvePending = false
 local zoneResolvePending = false
+local treeResolvePending = false
+
+--- Re-runs every tracker's spec gate one frame later: the spec event can
+-- arrive before GetSpecialization reports the new spec, and a talent swap
+-- fires it more than once. Both calls are plain addon frame work, so this
+-- needs no structural gate and no pending queue. The Aura List, when open,
+-- moves records between Loaded and Not Loaded in the same pass.
+local function RequestSpecResolve()
+    if specResolvePending then return end
+    specResolvePending = true
+    C_Timer.After(0, function()
+        specResolvePending = false
+        SAU.RebuildAll()
+        if SAU.Groups then SAU.Groups.RequestReflow() end
+        local ui = addon.ScootAurasUI
+        if ui and ui.RefreshList then pcall(ui.RefreshList) end
+    end)
+end
+
+-- The tree set as a comparable string: "-402" or "-401,-402,-403".
+local function TreeSetKey(set)
+    if type(set) ~= "table" then return "none" end
+    local ids = {}
+    for id in pairs(set) do ids[#ids + 1] = id end
+    table.sort(ids)
+    return table.concat(ids, ",")
+end
+
+local lastTreeKey = nil
+
+--- On the tree axis, reads the talents again one frame after a talent event
+-- (the config settles after the event) and re-runs the gate only when the
+-- set of trees the player counts as has moved. A point spent inside the
+-- leading tree costs one read and no rebuild. A dual-spec swap changes the
+-- active config, so it lands here like any other talent change.
+local function RequestTreeResolve()
+    local Specs = addon.Specs
+    if treeResolvePending or not (Specs and Specs.InvalidateTrees) then return end
+    if not SAU.HasTreeAxis() then return end
+    treeResolvePending = true
+    C_Timer.After(0, function()
+        treeResolvePending = false
+        Specs.InvalidateTrees()
+        local key = TreeSetKey(Specs.CurrentTrees())
+        if key == lastTreeKey then return end
+        lastTreeKey = key
+        -- A class whose trees were unreadable at login may read now.
+        SAU.ResolveTreeStamps()
+        RequestSpecResolve()
+    end)
+end
 
 --- Re-runs every reminder's plain-state gate a moment after a zone change.
 -- Deferred and coalesced on purpose: entering a dungeon fires these events
@@ -162,8 +223,23 @@ local function onAuraEvent(event, arg1, arg2)
         if SAU.Cooldown then SAU.Cooldown.OnUsableChanged() end
         return
     end
+    if event == "BAG_UPDATE_DELAYED" then
+        -- Coalesced inside, and nothing happens while no item tracker is live.
+        if SAU.ItemStacks then SAU.ItemStacks.RequestRepaint() end
+        return
+    end
+    if event == "ITEM_DATA_LOAD_RESULT" then
+        if SAU.ItemStacks then SAU.ItemStacks.OnItemLoaded(arg1) end
+        return
+    end
     if event == "PLAYER_TALENT_UPDATE" then
         if SAU.Cooldown then SAU.Cooldown.RefreshKnown() end
+        RequestTreeResolve()
+        return
+    end
+    if event == "ACTIVE_TALENT_GROUP_CHANGED" then
+        -- The dual-spec swap: the other spec group's talents are now active.
+        RequestTreeResolve()
         return
     end
     if event == "WEAPON_ENCHANT_CHANGED" or event == "WEAPON_SLOT_CHANGED"
@@ -186,18 +262,9 @@ local function onAuraEvent(event, arg1, arg2)
         if arg1 and arg1 ~= "player" then return end
         SAU.InvalidateSpellDescriptions()
         Engine.MarkStaleFilters(event)
-        -- Re-run every tracker's spec gate one frame later: the event can
-        -- arrive before GetSpecialization reports the new spec, and a talent
-        -- swap fires it more than once. Both calls are plain Scoot frame work,
-        -- so this needs no structural gate and no pending queue.
-        if not specResolvePending then
-            specResolvePending = true
-            C_Timer.After(0, function()
-                specResolvePending = false
-                SAU.RebuildAll()
-                if SAU.Groups then SAU.Groups.RequestReflow() end
-            end)
-        end
+        if addon.Specs and addon.Specs.InvalidateTrees then addon.Specs.InvalidateTrees() end
+        RequestSpecResolve()
+        RequestTreeResolve()
         return
     end
     if event == "COOLDOWN_VIEWER_SPELL_OVERRIDE_UPDATED" then
@@ -237,6 +304,7 @@ local function onAuraEvent(event, arg1, arg2)
         if SAU.Missing then SAU.Missing.RefreshOverrideDependents() end
         if SAU.Cooldown then SAU.Cooldown.RefreshKnown() end
         Engine.MarkStaleFilters(event)
+        if event == "TRAIT_CONFIG_UPDATED" then RequestTreeResolve() end
         return
     end
 
@@ -252,6 +320,7 @@ local function onAuraEvent(event, arg1, arg2)
             Engine.TryFlush("pew")
         end
         RefreshGatesSoon()
+        RequestTreeResolve()
 
     elseif event == "PLAYER_TARGET_CHANGED" then
         -- Containers bound to "target" do not self-refresh on retarget.
@@ -266,10 +335,14 @@ local function onAuraEvent(event, arg1, arg2)
         Engine.TryFlush("regen")
         SAU.RefreshCombatGates()
         if SAU.Missing then SAU.Missing.RefreshGates() end
+        if SAU.ItemStacks then SAU.ItemStacks.RefreshUse() end
 
     elseif event == "PLAYER_REGEN_DISABLED" then
         SAU.RefreshCombatGates()
         if SAU.Missing then SAU.Missing.RefreshGates() end
+        -- Lockdown starts after this event, so the item click targets take
+        -- their last placement here.
+        if SAU.ItemStacks then SAU.ItemStacks.RefreshUse() end
 
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         -- Restricted-instance exits open the gate without a regen event.

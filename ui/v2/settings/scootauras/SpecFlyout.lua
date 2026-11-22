@@ -156,12 +156,20 @@ end
 -- Build
 --------------------------------------------------------------------------------
 
+-- True where talent trees stand in for specs (Forever). The rows are then the
+-- trees under each class, and the info icon explains how a tree is chosen.
+local function OnTreeAxis()
+    local SAU = GetSAU()
+    return SAU and SAU.HasTreeAxis and SAU.HasTreeAxis() or false
+end
+
 -- The player's own class first, then alphabetical: the common edit is a spec of
 -- the class you are on.
 local function OrderedBuckets()
     local Specs = addon.Specs
     if not (Specs and Specs.Buckets) then return {} end
-    local ok, buckets = pcall(Specs.Buckets)
+    local source = (OnTreeAxis() and Specs.TreeBuckets) or Specs.Buckets
+    local ok, buckets = pcall(source)
     if not ok or type(buckets) ~= "table" then return {} end
 
     local mine = addon.GetClassTokenForUnit and addon.GetClassTokenForUnit("player") or nil
@@ -191,6 +199,7 @@ local function Rebuild()
     if panel._headers then panel._headers:HideFrom(1) end
 
     panel._title:SetText(opts.title or "Load on...")
+    if panel._treeInfo then panel._treeInfo:SetShown(OnTreeAxis()) end
 
     local buckets = OrderedBuckets()
 
@@ -352,6 +361,21 @@ local function Create(anchorBtn)
     local ar, ag, ab = theme:GetAccentColor()
     title:SetTextColor(ar, ag, ab, 1)
     p._title = title
+
+    -- Shown on the tree axis only (Rebuild): how a character's tree is chosen.
+    local info = Controls:CreateInfoIcon({
+        parent = content,
+        tooltipTitle = "Talent trees",
+        tooltipText = "Forever gives each class one specialization, so each talent tree counts as one here. "
+            .. "A character counts as the tree with the most points spent in its active talents, and "
+            .. "switching between Primary and Secondary talents checks again. On a tie, the tree that was "
+            .. "ahead stays ahead. A character with no points spent counts as every tree.",
+    })
+    if info then
+        info:SetPoint("RIGHT", content, "TOPRIGHT", 0, -TITLE_H / 2)
+        info:Hide()
+        p._treeInfo = info
+    end
 
     -- Every class will not fit in a fly-out, so the list scrolls.
     local Picker = addon.UI and addon.UI.ScootAuraCDMPicker

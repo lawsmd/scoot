@@ -111,17 +111,19 @@ end
 -- The spell: override and knowledge
 --------------------------------------------------------------------------------
 
--- The spell whose cooldown runs: the talent override when one stands, else
--- the stored base. A secret or zero answer keeps the base.
+-- The spell whose cooldown runs: the rank this character casts now (a
+-- trainer's new rank carries a new id), then the talent override of that
+-- rank when one stands. A secret or zero override answer keeps the rank.
 local function ResolveQueryId(base)
+    local rank = SAU.CurrentRank(base)
     local get = SpellApi("GetOverrideSpell")
     if get then
-        local ok, overrideID = pcall(get, base)
+        local ok, overrideID = pcall(get, rank)
         if ok and type(overrideID) == "number" and not IsSecret(overrideID) and overrideID ~= 0 then
             return overrideID
         end
     end
-    return base
+    return rank
 end
 
 -- Known or in the spellbook, by either id. An untaken talent has no cooldown
@@ -1046,10 +1048,12 @@ function Cooldown.DebugInfo(trackerId)
     add("")
     add("--- spell ---")
     local base = tracker.spellId
+    local rank = SAU.CurrentRank(base)
     local id = ResolveQueryId(base)
-    add("base=%s resolved=%s knows(base)=%s knows(resolved)=%s PlayerHasSpell=%s",
-        tostring(base), tostring(id), tostring(SAU.CharacterKnowsSpell(base)),
-        tostring(SAU.CharacterKnowsSpell(id)), tostring(SAU.PlayerHasSpell(base)))
+    add("base=%s rank=%s resolved=%s knows(base)=%s knows(rank)=%s knows(resolved)=%s PlayerHasSpell=%s",
+        tostring(base), tostring(rank), tostring(id), tostring(SAU.CharacterKnowsSpell(base)),
+        tostring(SAU.CharacterKnowsSpell(rank)), tostring(SAU.CharacterKnowsSpell(id)),
+        tostring(SAU.PlayerHasSpell(base)))
     local secrets = C_Secrets
     if secrets then
         local okA, all = pcall(function()

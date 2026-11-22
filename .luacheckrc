@@ -181,6 +181,8 @@ read_globals = {
     "C_PaperDollInfo",
     "C_Spell",
     "C_SpecializationInfo",
+    "C_Traits",
+    "C_ClassTalents",
     "C_Texture",
     "CreateColor",
     "GetClassAtlas",

@@ -21,7 +21,7 @@ local NAME_MAX = 64
 -- The content fields that cross in both directions. order, groupId, and the
 -- migration markers stay home: the importer assigns them.
 local TRACKER_FIELDS = {
-    "kind", "spellId", "unit", "shape", "name", "enabled",
+    "kind", "spellId", "itemId", "unit", "shape", "name", "enabled",
     "onlyInCombat", "onlyInInstances", "missingVisual", "showWhen", "maxStacks", "specs", "homeSpec",
 }
 
@@ -185,10 +185,11 @@ local function ValidateTrackerRecord(rec, label, exact, known)
     if type(shape) ~= "string" or not shapes or not shapes[shape] then
         shape = SAU.DefaultShapeForKind(kind)
     end
-    local ok, err = SAU.ValidateContent(spellId, kind, unit, shape)
+    local itemId = SAU.KindNeedsItem(kind) and tonumber(rec.itemId) or nil
+    local ok, err = SAU.ValidateContent(spellId, kind, unit, shape, itemId)
     if not ok then return Fail(label, err) end
 
-    local clean = { kind = kind, spellId = spellId, unit = unit, shape = shape }
+    local clean = { kind = kind, spellId = spellId, itemId = itemId, unit = unit, shape = shape }
 
     local name = rec.name
     if type(name) == "string" and name ~= "" then
@@ -228,7 +229,7 @@ local function ValidateTrackerRecord(rec, label, exact, known)
         local specs, rescued = RescueSpecs(clean.specs)
         if rescued then
             clean.specs = specs
-            clean.homeSpec = SAU.CurrentSpecID()
+            clean.homeSpec = SAU.CurrentLoadID()
         end
     end
 
@@ -338,7 +339,7 @@ function SAU.DescribeImportString(str)
         memberCount = payload.group and #payload.group.members or nil,
     }
     if payload.tracker then
-        info.name = record.name or SAU.AutoName(record.kind, record.spellId, record.specs, record.homeSpec)
+        info.name = SAU.DisplayName(record)
     else
         info.name = record.name
     end
@@ -362,6 +363,7 @@ local function WriteTrackerRecord(store, clean, groupId)
     local newId = SAU._AllocateId(store)
     store.trackers[newId] = {
         spellId = clean.spellId,
+        itemId = clean.itemId,
         kind = clean.kind,
         unit = clean.unit,
         shape = clean.shape,

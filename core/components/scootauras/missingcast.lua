@@ -78,8 +78,10 @@ end
 addon.Events.On("ScootAurasMissingCast", "SPELLS_CHANGED", MissingCast.InvalidateCasts)
 
 --- The spell id a click casts for this tracker, or nil. Order: the tracked id
--- itself, then every CDM alias of it (the catalog's base spell is usually the
--- cast and its linked ids the auras), then the manual table.
+-- at the rank this character casts now, the tracked id itself, then every CDM
+-- alias of it (the catalog's base spell is usually the cast and its linked
+-- ids the auras), then the manual table. Whatever is chosen is moved to the
+-- current rank, as the action bar would.
 function MissingCast.CastSpellFor(trackerId, tracker)
     if not tracker or type(tracker.spellId) ~= "number" then return nil end
     local version = addon.AuraIds.GetVersion and addon.AuraIds.GetVersion() or 0
@@ -89,7 +91,10 @@ function MissingCast.CastSpellFor(trackerId, tracker)
     end
 
     local castId = false
-    if Castable(tracker.spellId) then
+    local tracked = SAU.CurrentRank(tracker.spellId)
+    if Castable(tracked) then
+        castId = tracked
+    elseif Castable(tracker.spellId) then
         castId = tracker.spellId
     else
         for _, id in ipairs(SAU.Missing.SpellIds(trackerId, tracker)) do
@@ -102,6 +107,12 @@ function MissingCast.CastSpellFor(trackerId, tracker)
     if not castId then
         local manual = CAST_FOR_AURA[tracker.spellId]
         if manual and Castable(manual) then castId = manual end
+    end
+    -- An alias or a manual pick at its current rank too. The cache is wiped
+    -- on SPELLS_CHANGED, which a trainer's new rank fires.
+    if castId then
+        local rank = SAU.CurrentRank(castId)
+        if rank ~= castId and Castable(rank) then castId = rank end
     end
 
     castCache[trackerId] = { spellId = tracker.spellId, version = version, castId = castId }
@@ -186,6 +197,9 @@ local function PlaceButton(b, visual)
     addon.Strata.MatchAnchor(b, visual, LEVEL_BUMP)
     return true
 end
+
+-- An Item Stacks tracker's click target (itemstacks.lua) is placed the same way.
+MissingCast.PlaceButton = PlaceButton
 
 -- A group reflow can move the visual without a gate pass, and a cast that
 -- lands hides the reminder by geometry alone. While any button takes clicks,

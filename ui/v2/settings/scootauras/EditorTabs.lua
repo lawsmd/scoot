@@ -16,10 +16,12 @@
 --                                          not rebuilt under the cursor)
 --   shape()               -> "icon"|"bar"|"shape"|"text"|"icontext"|"icons"
 --   kind()                -> "buff"|"debuff"|"buffstacks"|"debuffstacks"|"missingbuff"|
---                            "classpower"|"classresource"|"cooldown"|"reactive"
+--                            "classpower"|"classresource"|"cooldown"|"reactive"|
+--                            "weaponbuff"|"itemstacks"
 --   missingVisual()       -> resolved missing-state token, "none" when unset
 --   showWhen()            -> "always"|"oncooldown"|"ready" (the Spell Cooldown kind),
---                            "usable"|"always" (the Reactive Ability kind)
+--                            "usable"|"always" (the Reactive Ability kind),
+--                            "always"|"desat"|"held" (the Item Stacks kind, at a count of 0)
 -- }
 local addonName, addon = ...
 
@@ -55,7 +57,7 @@ local OUTSIDE_8 = addon.Catalogs.Anchor8
 Tabs.NEVER_COPY = { hideText = true, hideStackText = true, hideNameText = true, barShowIcon = true }
 
 -- Two tabs are another tab relabelled for a kind, on the same keys.
-local TAB_FAMILY = { spellName = "auraName", charges = "stacks" }
+local TAB_FAMILY = { spellName = "auraName", charges = "stacks", count = "stacks" }
 
 function Tabs.TabFamily(tabKey)
     return TAB_FAMILY[tabKey] or tabKey
@@ -1431,6 +1433,24 @@ function Tabs.BuildMiscTab(tabBuilder, ctx)
 end
 
 --------------------------------------------------------------------------------
+-- Misc tab (Item Stacks trackers)
+--------------------------------------------------------------------------------
+
+local ITEM_MISC_TAB_KEYS = { "clickToUse" }
+
+function Tabs.BuildItemMiscTab(tabBuilder, ctx)
+    -- The secure click target over the icon (itemstacks.lua, SyncUse). No
+    -- preview refresh: neither preview draws it.
+    tabBuilder:AddToggle({
+        label = "Click the icon to use the item",
+        get = function() return ctx.get("clickToUse") ~= false end,
+        set = function(v) ctx.setAndApply("clickToUse", v) end,
+    })
+
+    tabBuilder:Finalize()
+end
+
+--------------------------------------------------------------------------------
 -- Tab assembly per shape
 --------------------------------------------------------------------------------
 
@@ -1527,6 +1547,19 @@ function Tabs.BuildTabSet(ctx)
             add("animations", "Animations", Tabs.BuildReactiveAnimationsTab, REACTIVE_ANIMATIONS_TAB_KEYS)
         end
         add("visibility", "Visibility", Tabs.BuildVisibilityTab, VisibilityTabKeys)
+        return tabs, buildContent, keySets
+    end
+
+    if addon.ScootAuras.KindNeedsItem(kind) then
+        -- The item's icon and the bag count on it, then Visibility, since the
+        -- frame is up whether or not the bags hold the item. The Stacks tab
+        -- styles the count.
+        add("icon", "Icon", Tabs.BuildIconTab, IconTabKeys)
+        add("count", "Count", function(b, c)
+            Tabs.BuildStacksTab(b, c, { noun = "Count", singular = "item" })
+        end, StacksTabKeys)
+        add("visibility", "Visibility", Tabs.BuildVisibilityTab, VisibilityTabKeys)
+        add("misc", "Misc", Tabs.BuildItemMiscTab, ITEM_MISC_TAB_KEYS)
         return tabs, buildContent, keySets
     end
 
