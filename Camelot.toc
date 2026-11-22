@@ -560,7 +560,8 @@ forever/groupfinder/browse.lua [ExcludeLoadGameType standard]
 ## its chrome and strip, and the window and tab templates from Blizzard's
 ## regions-only templates, scripts wired in Lua, so no mixin file; lines.lua
 ## the secret-gated line transforms; display.lua the twins, the bridge, the
-## park and /camelot chat; tabs.lua the strip and social.lua the social tab
+## park and /camelot chat; combatlog.lua the combat log's quick buttons;
+## tabs.lua the strip and social.lua the social tab
 ## before its window tabs; editbox.lua Blizzard's box;
 ## editmode.lua the positionable and the dialog mirror; dynamic.lua the
 ## Dynamic Layouts adapter. Stands on nativeframe, events, petbattle, fonts,
@@ -572,6 +573,7 @@ forever/chat/config.lua
 forever/chat/frames.xml [ExcludeLoadGameType standard]
 forever/chat/lines.lua [ExcludeLoadGameType standard]
 forever/chat/display.lua [ExcludeLoadGameType standard]
+forever/chat/combatlog.lua [ExcludeLoadGameType standard]
 forever/chat/tabs.lua [ExcludeLoadGameType standard]
 forever/chat/social.lua [ExcludeLoadGameType standard]
 forever/chat/menu.lua [ExcludeLoadGameType standard]

@@ -281,6 +281,7 @@ end
 function Display.OnSelect(entry, previous)
     selected = entry
     Display.ApplyChromeColor()
+    if CR.CombatLog then CR.CombatLog.OnSelect(entry, previous) end
     local combatLog = _G.COMBATLOG
     local api = _G.C_CombatLog
     if not (combatLog and api and api.SetFilteredEventsEnabled) then return end
@@ -628,6 +629,7 @@ function Display.Build()
     if CR.Config then CR.Config.Snapshot() end
     Display.Claim()
     h:Show()
+    if CR.CombatLog then CR.CombatLog.Build(h) end
     if CR.Tabs then CR.Tabs.Build(h) end
     Style.Apply()
     if CR.EditMode then CR.EditMode.Register(h) end
@@ -727,6 +729,7 @@ function Display.Dump()
     end
     push("  ChatAlertFrame held: %s", tostring(alertHosts))
     if CR.Tabs then CR.Tabs.Describe(push) end
+    if CR.CombatLog then CR.CombatLog.Describe(push) end
     if CR.Menu then CR.Menu.Describe(push) end
     if CR.Config then CR.Config.Describe(push) end
     if CR.EditBox then CR.EditBox.Describe(push) end
