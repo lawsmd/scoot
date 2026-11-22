@@ -93,6 +93,9 @@ end
 --   isInert         function(key) -> true lists the option dimmed, with hover
 --                   and click ignored
 --   infoIcons       key -> { tooltipTitle, tooltipText } info icon per option
+--   infoIconSide    "right" stands a smaller icon after the option's text,
+--                   and the text keeps its plain inset; default is the left
+--                   edge, with every row's text moved right to clear it
 --   onSelect        function(key) -> commit; the list closes and plays the
 --                   click sound afterwards
 --   multiSelect     true for check rows; then isChecked(key) and
@@ -144,6 +147,10 @@ function Controls.CreatePopupList(opts)
     local getSelectedKey = opts.getSelectedKey
     local isInert = opts.isInert
     local infoIcons = opts.infoIcons
+    -- The right-side icon is 70% of the left one's 14, and stands one gap
+    -- after the text; the list's width keeps the plain inset beyond it.
+    local infoRight = opts.infoIconSide == "right"
+    local infoRightSize, infoRightGap = 10, 6
     local onSelect = opts.onSelect
     local multi = opts.multiSelect and true or false
     local isChecked = opts.isChecked
@@ -540,10 +547,17 @@ function Controls.CreatePopupList(opts)
                 parent = optBtn,
                 tooltipText = iconData.tooltipText,
                 tooltipTitle = iconData.tooltipTitle,
-                size = 14,
+                size = infoRight and infoRightSize or 14,
             })
             if infoIcon then
-                infoIcon:SetPoint("LEFT", optBtn, "LEFT", 8, 0)
+                if infoRight then
+                    -- Measured, since the string spans the row and its own
+                    -- width can read short before the font loads.
+                    local textW = Controls.MeasureText(fontRole, label, fontSize) or 0
+                    infoIcon:SetPoint("LEFT", optText, "LEFT", textW + infoRightGap, 0)
+                else
+                    infoIcon:SetPoint("LEFT", optBtn, "LEFT", 8, 0)
+                end
                 optBtn._infoIcon = infoIcon
             end
         end
@@ -603,7 +617,7 @@ function Controls.CreatePopupList(opts)
 
         local top = padT + (withFilter and (filterHeight + gap) or 0)
         -- Text moves right when any option carries an info icon
-        local hasAnyInfoIcons = infoIcons and next(infoIcons)
+        local hasAnyInfoIcons = not infoRight and infoIcons and next(infoIcons)
         -- The check box stands a point short of the text's size, with the
         -- text inset again after it
         local checkSize = fontSize - 1
@@ -762,10 +776,13 @@ function Controls.CreatePopupList(opts)
                 local w = Controls.MeasureText(fontRole, label, fontSize) or 0
                 local kind = getKind and getKind(key)
                 if kind == "radio" or kind == "check" then w = w + markWidth end
+                if infoRight and infoIcons and infoIcons[key] then
+                    w = w + infoRightGap + infoRightSize
+                end
                 widest = math.max(widest, w)
             end
         end
-        local left = (infoIcons and next(infoIcons)) and 28 or textInset
+        local left = (not infoRight and infoIcons and next(infoIcons)) and 28 or textInset
         local check = multi and (fontSize - 1 + textInset) or 0
         local need = math.ceil(widest + left + check + textInset + padL + padR + extent)
         local cap = Controls.Metrics().field.popupMaxWidth

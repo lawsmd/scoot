@@ -98,6 +98,7 @@ function Builder:AddSelector(options)
         disabled = options.disabled,
         isDisabled = options.isDisabled,
         optionInfoIcons = options.optionInfoIcons,
+        optionInfoIconSide = options.optionInfoIconSide,
         disabledOptions = options.disabledOptions,
         gear = options.gear,
         button = options.button,

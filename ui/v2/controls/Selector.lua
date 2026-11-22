@@ -465,6 +465,7 @@ function Controls:CreateSelector(options)
         fontSize = sc(12),
         levelFrom = row,
         infoIcons = optionInfoIcons,
+        infoIconSide = options.optionInfoIconSide,
         isInert = IsOptionDisabled,
         getKeys = function() return row._keyList end,
         getValues = function() return row._values end,
