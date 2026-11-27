@@ -7,7 +7,7 @@
 -- SetTimerDuration, the countdown through a DurationTextBinding, the ready
 -- state through SetAlphaFromBoolean and a boolean curve on IsZero. The only
 -- values branched on are the flags the game never makes secret (isActive,
--- isOnGCD, maxCharges); the timings and the charge count stay inside the
+-- isEnabled, isOnGCD, maxCharges); the timings and the charge count stay inside the
 -- objects and the setters, so both shapes render in every secrecy state and
 -- the structural gate never applies: creation, restyle, and shape flips are
 -- legal mid-combat.
@@ -35,6 +35,14 @@
 -- tab). The glow host and the glow are built the first time a tracker asks
 -- for them, and show while the spell is usable and off cooldown under
 -- either "Show it..." rule.
+--
+-- The Spell Cooldown kind runs the same glow over a held cooldown. Nature's
+-- Swiftness and spells like it grant a buff with no duration, and the
+-- cooldown starts when the buff is spent. Until then the game answers
+-- isEnabled false, isActive false and a zero-span object, which is the ready
+-- answer in every sink, so the flag is read on its own: the icon stays in
+-- color under the glow, and "Show it..." and the group slot count the spell
+-- as on cooldown.
 --
 -- The ready state is one object. GetSpellCooldownDuration(id, ignoreGCD) is
 -- zero-span while nothing but the GCD runs, and for a charge spell while any
@@ -102,6 +110,15 @@ local function PlainTrue(v)
     return v == true
 end
 
+-- A held cooldown: one that waits on the spell's own buff being spent. The
+-- flag is never secret; one that reads secret or is absent is not held.
+local function IsHeld(cdInfo)
+    if type(cdInfo) ~= "table" then return false end
+    local enabled = cdInfo.isEnabled
+    if IsSecret(enabled) then return false end
+    return enabled == false
+end
+
 local function SpellApi(name)
     local fn = C_Spell and C_Spell[name]
     return type(fn) == "function" and fn or nil
@@ -134,10 +151,10 @@ local function KnownHere(base, resolved)
 end
 
 --- Whether the spell is cooling right now, by the flags the game never makes
--- secret: a charge spell with a recharge running, or a cooldown that is
--- active and is more than the GCD. The branch PaintValues takes for the
--- swipe, so a caller that shows art only while a spell cools (bonus.lua)
--- agrees with what the art then draws.
+-- secret: a charge spell with a recharge running, a cooldown that is active
+-- and is more than the GCD, or a held cooldown. The branches PaintValues
+-- takes for the swipe and the glow, so a caller that shows art only while a
+-- spell cools (bonus.lua) agrees with what the art then draws.
 function Cooldown.IsCooling(base)
     local id = ResolveQueryId(base)
     local getCharges = SpellApi("GetSpellCharges")
@@ -152,6 +169,7 @@ function Cooldown.IsCooling(base)
     if getCooldown then
         local ok, info = pcall(getCooldown, id)
         if ok and type(info) == "table" then
+            if IsHeld(info) then return true end
             return PlainTrue(info.isActive) and not PlainTrue(info.isOnGCD)
         end
     end
@@ -349,6 +367,26 @@ end
 -- Values (per event: setters only)
 --------------------------------------------------------------------------------
 
+--- The Spell Cooldown kind's glow, on every cooldown event: running while
+-- the cooldown is held, stopped otherwise. The flag is plain, so the
+-- animation starts and stops here and both alphas stay at 1. The burst plays
+-- on a change into the held state; a first paint goes to the loop. Called
+-- from PaintValues, which the tracker path and bonus.lua's cells both run.
+local function WriteHeldGlow(tracker, cdv, held)
+    if not cdv.glowOn or SAU.KindWatchesUsable(tracker.kind) then return end
+    cdv.glowHost:SetAlpha(1)
+    cdv.glow:SetAlpha(1)
+    if held then
+        cdv.glow:Start(cdv.glowHeld == false)
+        cdv.last.glow = "held, running"
+    else
+        cdv.glow:Stop()
+        cdv.last.glow = "not held, stopped"
+    end
+    cdv.glowHeld = held
+    cdv.glowUsable = nil
+end
+
 --- Feeds the cooldown into the swipe, the bar, the countdown and the charge
 -- count. Nothing here reads a timing back: the objects carry the secrecy
 -- into the sinks, and every verdict written to cdv.last describes the call,
@@ -383,6 +421,10 @@ function Cooldown.PaintValues(trackerId, tracker, cdv, db)
     -- off it.
     local charges = chargeInfo ~= nil and PlainNumber(chargeInfo.maxCharges)
         and chargeInfo.maxCharges > 1
+    -- A Reactive Ability tracker reads usability instead: a held spell
+    -- cannot be cast, and its gate already says so.
+    local held = not SAU.KindWatchesUsable(tracker.kind) and IsHeld(cdInfo)
+    cdv.held = held
     local swipeObj
     if charges and PlainTrue(chargeInfo.isActive) then
         if getChargeDur then
@@ -394,7 +436,7 @@ function Cooldown.PaintValues(trackerId, tracker, cdv, db)
         swipeObj = readyObj
         last.source = swipeObj and "cooldown" or "cooldown (no object)"
     else
-        last.source = "ready"
+        last.source = held and "held" or "ready"
     end
 
     -- The swipe, on both shapes: the Icon shape draws it, and the completion
@@ -413,7 +455,7 @@ function Cooldown.PaintValues(trackerId, tracker, cdv, db)
     -- The bar: the engine ticks the fill from the object. Fill grows as the
     -- cooldown recovers and is full when ready; Deplete starts full and
     -- empties. A plain SetValue cancels a running timer, which is the ready
-    -- state.
+    -- state. A held cooldown shows the value it will start from.
     local barFill = cdv.bar and cdv.bar.barFill
     if barFill and vis.showBar then
         local fillUp = (db and db.barFillMode) == "fill"
@@ -423,8 +465,8 @@ function Cooldown.PaintValues(trackerId, tracker, cdv, db)
             last.bar = ok and "timer" or "timer failed"
         else
             barFill:SetMinMaxValues(0, 1)
-            barFill:SetValue(fillUp and 1 or 0)
-            last.bar = "ready"
+            barFill:SetValue((fillUp ~= held) and 1 or 0)
+            last.bar = held and "held" or "ready"
         end
     else
         last.bar = "no bar"
@@ -497,6 +539,8 @@ function Cooldown.PaintValues(trackerId, tracker, cdv, db)
             last.desat = want and "no object" or "off"
         end
     end
+
+    WriteHeldGlow(tracker, cdv, held)
 end
 
 --------------------------------------------------------------------------------
@@ -536,7 +580,7 @@ local function WriteUsableGate(tracker, cdv, editing)
 end
 
 --------------------------------------------------------------------------------
--- The proc glow (Reactive Ability kind, Animations tab)
+-- The proc glow (Reactive Ability: Animations tab; Spell Cooldown: Icon tab)
 --------------------------------------------------------------------------------
 
 -- Above the icon border (root + 2) and below the text host (root + 4), the
@@ -545,22 +589,30 @@ local GLOW_LEVEL = 3
 
 --- Places the glow on a restyle: built on first use, sized from the settings
 -- the icon is sized from, and stopped and hidden when the tracker does not
--- ask for one. The host covers the icon and takes the usable alpha; the glow
--- under it takes the ready alpha, so the two multiply. A set built without
--- a gate (bonus.lua's cells) gets none.
+-- ask for one. A Reactive Ability tracker asks with procGlow: the host
+-- covers the icon and takes the usable alpha, the glow under it takes the
+-- ready alpha, and the two multiply, which needs the gate frame. A Spell
+-- Cooldown tracker asks with cooldownHeldGlow, for the held state, and
+-- needs no gate, so bonus.lua's cells get one too.
 local function LayoutGlow(tracker, cdv, db, vis)
     local iconElem = cdv.icon
     local watches = SAU.KindWatchesUsable(tracker.kind)
-    local want = watches and cdv.gate ~= nil and iconElem ~= nil and vis.showIcon
-        and db ~= nil and db.procGlow == true
+    local want = iconElem ~= nil and vis.showIcon and db ~= nil
+    if want then
+        if watches then
+            want = cdv.gate ~= nil and db.procGlow == true
+        else
+            want = db.cooldownHeldGlow ~= false
+        end
+    end
     local hasArt = want and addon.ProcGlow.HasArt()
     if not hasArt then
         if cdv.glow then
             cdv.glow:Stop()
             cdv.glowHost:Hide()
         end
-        cdv.glowOn, cdv.glowUsable = nil, nil
-        cdv.last.glow = (want and "no atlas on this client") or (watches and "off") or nil
+        cdv.glowOn, cdv.glowUsable, cdv.glowHeld = nil, nil, nil
+        cdv.last.glow = want and "no atlas on this client" or "off"
         return
     end
 
@@ -589,9 +641,12 @@ end
 -- as a refresh does on a Blizzard button. A secret verdict leaves the loop
 -- running under the host's alpha with no burst, since no edge can be read.
 -- With no verdict the glow hides: the icon fails open there, and a glow
--- that never ended would mislead.
+-- that never ended would mislead. The Spell Cooldown kind's glow is
+-- WriteHeldGlow's, and Edit Mode leaves it alone: the preview would show a
+-- state the spell is not in.
 local function WriteGlow(tracker, cdv, editing)
-    if not cdv.glowOn then return end
+    if not cdv.glowOn or not SAU.KindWatchesUsable(tracker.kind) then return end
+    cdv.glowHeld = nil
     local host, glow, last = cdv.glowHost, cdv.glow, cdv.last
     if editing then
         host:SetAlpha(1)
@@ -676,6 +731,17 @@ function Cooldown.UpdateGate(trackerId)
         return
     end
 
+    -- A held cooldown counts as on cooldown for "Show it...", and takes no
+    -- dim: the glow marks the state. The zero-span object below would
+    -- answer ready.
+    if cdv.held then
+        local hidden = SAU.ShowWhenFor(tracker) == "ready"
+        root:SetAlpha(hidden and 0 or 1)
+        ReleaseText(cdv)
+        last.gate = hidden and "held, hidden" or "held, open"
+        return
+    end
+
     local readyAlpha, cdAlpha, textOverride, readyText, cdText, shellAlpha =
         ResolveAlphas(tracker, SAU.GetDB(trackerId), addon.Opacity.FadeValue(state))
     last.alphas = string.format("shell %.2f root %.2f/%.2f text %s", shellAlpha, readyAlpha, cdAlpha,
@@ -742,6 +808,9 @@ function Cooldown.SlotValue(trackerId, open, closed)
     end
     local rule = SAU.ShowWhenFor(tracker)
     if rule == "always" then return open end
+    -- A held cooldown counts as on cooldown, by the plain flag the last
+    -- paint read.
+    if cdv.held then return rule == "ready" and closed or open end
 
     local id = cdv.resolved.id or ResolveQueryId(tracker.spellId)
     local readyObj
@@ -850,6 +919,8 @@ function Cooldown.PaintElementSet(trackerId, tracker, shim, cdv)
         if cdElem.shade then cdElem.shade:Hide() end
         cd:Show()
     end
+
+    LayoutGlow(tracker, cdv, db, vis)
 end
 
 local function PaintLive(trackerId, tracker, entry, cdv)
@@ -865,9 +936,7 @@ local function PaintLive(trackerId, tracker, entry, cdv)
     end
     local shim = { container = cdv.root, elements = cdv.elements, entry = entry }
     Cooldown.PaintElementSet(trackerId, tracker, shim, cdv)
-    local db = SAU.GetDB(trackerId)
-    LayoutGlow(tracker, cdv, db, SAU.ResolveVisibility(tracker, db))
-    Cooldown.PaintValues(trackerId, tracker, cdv, db)
+    Cooldown.PaintValues(trackerId, tracker, cdv, SAU.GetDB(trackerId))
     Cooldown.UpdateGate(trackerId)
 end
 
@@ -900,7 +969,8 @@ function Cooldown.Release(trackerId, entry)
             cdv.glow:Stop()
             cdv.glowHost:Hide()
         end
-        cdv.glowOn, cdv.glowUsable = nil, nil
+        cdv.glowOn, cdv.glowUsable, cdv.glowHeld = nil, nil, nil
+        cdv.held = nil
         ReleaseText(cdv)
         if cdv.binding then pcall(cdv.binding.SetEnabled, cdv.binding, false) end
         if cdv.cd then pcall(cdv.cd.widget.Clear, cdv.cd.widget) end
@@ -1026,8 +1096,9 @@ function Cooldown.DebugInfo(trackerId)
         trackerId, SAU.DisplayName(tracker), tostring(tracker.kind), tostring(tracker.shape),
         tostring(tracker.spellId), SAU.ShowWhenFor(tracker), tostring(tracker.onlyInCombat),
         tostring(tracker.enabled))
-    add("desaturate=%s textDecimal=%s fillMode=%s hideText=%s hideStackText=%s",
-        tostring(db and db.cooldownDesaturate), tostring(db and db.textDecimal),
+    add("desaturate=%s heldGlow=%s textDecimal=%s fillMode=%s hideText=%s hideStackText=%s",
+        tostring(db and db.cooldownDesaturate), tostring(db and db.cooldownHeldGlow),
+        tostring(db and db.textDecimal),
         tostring(db and db.barFillMode), tostring(db and db.hideText),
         tostring(db and db.hideStackText))
     add("InCombatLockdown=%s editMode=%s gateOpen=%s active=%s",

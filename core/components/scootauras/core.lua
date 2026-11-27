@@ -1370,6 +1370,9 @@ function SAU.DefaultSettings()
         -- spell is on cooldown. The swipe, the countdown and the charge
         -- count read the icon, duration and stack keys above.
         cooldownDesaturate      = { type = "addon", default = true },
+        -- Spell Cooldown kind (cooldown.lua, WriteHeldGlow): the proc glow
+        -- while the cooldown waits on the spell's own buff being spent.
+        cooldownHeldGlow        = { type = "addon", default = true },
         -- The Visibility tab's Priority System rows, on the Cooldown
         -- Manager's keys: dim the art and the text by cooldown state
         -- ("onCooldown" or "offCooldown"), competing with the state opacity

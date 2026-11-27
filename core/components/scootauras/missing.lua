@@ -126,12 +126,8 @@ local function CreateDismissButton(content, entry)
         local trackerId = entry.occupantId
         if trackerId and SAU.Dismiss then SAU.Dismiss.Set(trackerId) end
     end)
-    b:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("Dismiss")
-        GameTooltip:Show()
-    end)
-    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    -- No tooltip: the button sits under the content's forbidden layout aspect,
+    -- and GameTooltip:SetOwner refuses any owner that carries it.
     return b
 end
 

@@ -141,6 +141,9 @@ local function IconTabKeys(ctx)
     end
     if ctx.kind and addon.ScootAuras.KindUsesCooldownArt(ctx.kind()) then
         keys[#keys + 1] = "cooldownDesaturate"
+        if not addon.ScootAuras.KindWatchesUsable(ctx.kind()) then
+            keys[#keys + 1] = "cooldownHeldGlow"
+        end
     end
     return keys
 end
@@ -163,6 +166,15 @@ function Tabs.BuildIconTab(tabBuilder, ctx)
             get = function() return ctx.get("cooldownDesaturate") ~= false end,
             set = function(v) ctx.setAndApply("cooldownDesaturate", v and true or false) end,
         })
+        -- The Spell Cooldown kind alone: the proc glow while the cooldown
+        -- waits on the spell's own buff (Nature's Swiftness, Cold Blood).
+        if not reactive then
+            tabBuilder:AddToggle({
+                label = "Glow while Active",
+                get = function() return ctx.get("cooldownHeldGlow") ~= false end,
+                set = function(v) ctx.setAndApply("cooldownHeldGlow", v and true or false) end,
+            })
+        end
     end
 
     if isBar then
