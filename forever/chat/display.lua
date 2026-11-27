@@ -64,6 +64,20 @@ local TOOLTIP_LINKS = {
     azessence = true, conduit = true, transmogappearance = true, transmogillusion = true,
 }
 
+-- The link kinds whose right-click opens Camelot's own menu (linkmenu.lua).
+local MENU_LINKS = {
+    player = true, playerCommunity = true, BNplayer = true, BNplayerCommunity = true, channel = true,
+}
+
+-- The combat log's own link kinds. Blizzard's right-click on one opens a
+-- menu whose every row changes the filter through
+-- C_CombatLog.ApplyFilterSettings, which Forever forbids from addon code,
+-- so the right-click is dropped. A spell link is one of them only when it
+-- carries the event field, Blizzard's own test.
+local COMBAT_LOG_LINKS = { unit = true, icon = true, action = true, spell = true }
+
+local lastClick            -- { kind, button, route }, for /camelot chat
+
 local function isSecret(v)
     return issecretvalue and issecretvalue(v) or false
 end
@@ -76,18 +90,39 @@ end
 -- The twins
 --------------------------------------------------------------------------------
 
+local function noteClick(kind, button, route)
+    lastClick = lastClick or {}
+    lastClick.kind, lastClick.button, lastClick.route = kind, button, route
+    counts.clicks = (counts.clicks or 0) + 1
+    if button == "RightButton" then counts.rightClicks = (counts.rightClicks or 0) + 1 end
+end
+
 local function onHyperlinkClick(twin, link, text, button)
     if isSecret(link) or isSecret(text) then return end
+    local entry = twin.camelotEntry
+    local kind = type(link) == "string" and link:match("^([^:]+):") or nil
     -- Camelot's own link kind, the address lines.lua wrapped: the copy box.
-    if type(link) == "string" and link:sub(1, 4) == "url:" then
+    if kind == "url" then
+        noteClick(kind, button, "copy box")
         if CR.Menu then CR.Menu.CopyText("Copy the address", link:sub(5)) end
         return
     end
+    if button == "RightButton" and kind then
+        if MENU_LINKS[kind] and CR.LinkMenu then
+            local opened = CR.LinkMenu.Open(entry, link)
+            noteClick(kind, button, opened and "link menu" or "link menu, no rows")
+            return
+        end
+        if COMBAT_LOG_LINKS[kind] and (kind ~= "spell" or link:match("^spell:[^:]*:[^:]*:[^:]+")) then
+            noteClick(kind, button, "dropped")
+            return
+        end
+    end
     local setItemRef = _G.SetItemRef
     if not setItemRef then return end
+    noteClick(kind, button, "SetItemRef")
     -- The parked source window, not the twin, as the frame: Blizzard's
     -- ChooseBoxForSend reads `.editBox` off it in the im chat style.
-    local entry = twin.camelotEntry
     setItemRef(link, text, button, entry and entry.source or twin)
 end
 
@@ -731,6 +766,9 @@ function Display.Dump()
     if CR.Tabs then CR.Tabs.Describe(push) end
     if CR.CombatLog then CR.CombatLog.Describe(push) end
     if CR.Menu then CR.Menu.Describe(push) end
+    push("  link clicks %d (right %d); last: %s", counts.clicks or 0, counts.rightClicks or 0,
+        lastClick and string.format("%s, %s, to %s", tostring(lastClick.kind), tostring(lastClick.button), tostring(lastClick.route)) or "none")
+    if CR.LinkMenu then CR.LinkMenu.Describe(push) end
     if CR.Config then CR.Config.Describe(push) end
     if CR.EditBox then CR.EditBox.Describe(push) end
     if CR.Dynamic then push("  dynamic layouts: %s", CR.Dynamic.Describe()) end

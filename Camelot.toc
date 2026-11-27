@@ -2,7 +2,7 @@
 ## Title: Camelot
 ## Notes: The Classic interface for WoW Forever, rebuilt as Camelot frames with the conveniences of a modern UI.
 ## Author: Scooter
-## Version: 1.0.5
+## Version: 1.1.0
 ## IconTexture: Interface\AddOns\Camelot\forever\media\CamelotLogoBronze.png
 ## SavedVariables: CamelotDB
 ## SlashCmd: /camelot
@@ -578,6 +578,7 @@ forever/chat/combatlog.lua [ExcludeLoadGameType standard]
 forever/chat/tabs.lua [ExcludeLoadGameType standard]
 forever/chat/social.lua [ExcludeLoadGameType standard]
 forever/chat/menu.lua [ExcludeLoadGameType standard]
+forever/chat/linkmenu.lua [ExcludeLoadGameType standard]
 forever/chat/editbox.lua [ExcludeLoadGameType standard]
 forever/chat/editmode.lua [ExcludeLoadGameType standard]
 forever/chat/dynamic.lua [ExcludeLoadGameType standard]

@@ -12,8 +12,8 @@
 -- The cooldown text is the engine's countdown string on button.cooldown
 -- (Cooldown:GetCountdownFontString). No Blizzard Lua writes it, so its pass
 -- runs after each swipe the button sets (mixins.lua) and on a settings
--- change. The client draws it only while the game's cooldown numbers option
--- is on.
+-- change. The button's load turns the numbers on (mixins.lua); the game's
+-- cooldown numbers option does not reach a Camelot button.
 --
 -- Loads before frames.xml: a button's load runs UpdateHotkeys, which calls
 -- in here. The bar is not wired yet then (ActionBar_OnLoad writes

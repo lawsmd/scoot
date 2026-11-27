@@ -547,10 +547,17 @@ end
 --------------------------------------------------------------------------------
 
 --- The tab menu's Settings row: the page on the window. The menu never
---- opens in combat, and OpenToPage returns on its own there.
-function Config.Open(entry)
+--- opens in combat, and OpenToPage returns on its own there. A tab key
+--- (the channel menu's "channels") is seeded before the page draws, since
+--- the tab strip reads its state when it is built.
+function Config.Open(entry, tab)
     if entry and type(entry.id) == "number" then selectedWindow = entry.id end
-    if addon.UI and addon.UI.OpenToPage then addon.UI:OpenToPage(CR.CONFIG_NAV_KEY) end
+    if not (addon.UI and addon.UI.OpenToPage) then return end
+    local opts
+    if type(tab) == "string" then
+        opts = { componentId = CR.CONFIG_NAV_KEY, tabSectionKey = "config", tab = tab }
+    end
+    addon.UI:OpenToPage(CR.CONFIG_NAV_KEY, opts)
 end
 
 --- The Combat Log tab draws on the combat log window once Blizzard's filter

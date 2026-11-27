@@ -55,6 +55,9 @@ local function label(global, fallback)
     return fallback
 end
 
+-- The link menu reads its labels the same way (linkmenu.lua).
+Menu.Label = label
+
 local function controls()
     return addon.UI and addon.UI.Controls
 end

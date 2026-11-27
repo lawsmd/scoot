@@ -83,6 +83,11 @@ end
 -- release. The attribute stands in for the flag: a press fires nothing, a
 -- drag with the pickup modifier moves the action without casting it, and
 -- the release after a drag lands off the button.
+-- One call is replaced. Blizzard's load ends in
+-- ActionButton_UpdateCooldownNumberHidden, which hides the cooldown numbers
+-- unless the game's option is on, and follows the option through a callback
+-- over the list this button is kept off. Camelot draws the numbers on every
+-- bar; a bar's Hide Cooldown Text turns them off (text.lua).
 function CamelotActionButtonMixin:ActionBarButtonMixin_OnLoad()
     BaseActionButtonMixin.BaseActionButtonMixin_OnLoad(self)
 
@@ -109,7 +114,7 @@ function CamelotActionButtonMixin:ActionBarButtonMixin_OnLoad()
     self.QuickKeybindHighlightTexture:SetPoint("CENTER")
     self.QuickKeybindHighlightTexture:SetSize(46, 45)
 
-    ActionButton_UpdateCooldownNumberHidden(self)
+    self.cooldown:SetHideCountdownNumbers(false)
 end
 
 -- Replace the drag handlers the XML scripts name: ActionBarButtonMixin_
