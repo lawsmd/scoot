@@ -6,10 +6,12 @@
 -- the item the way ContainerFrameMixin:UpdateItems does.
 --
 -- The template's Initialize is not called: it asks its parent whether it is a
--- combined container, which the holder is not. The three writes it makes that
--- matter (the bag id through the "bagid" attribute, the slot id, Show) are
--- made here. Nothing here writes a field Blizzard's click path reads: that
--- path reads the bag id, the slot id and the cursor, all set through C.
+-- combined container, which the holder is not. The slot id and Show are set
+-- here. SetBagID is never called: it sets the "bagid" attribute, whose
+-- OnAttributeChanged writes self.bagID in the caller's context, so from addon
+-- code the field is tainted, GetBagID reads it on every click, and in combat
+-- UseContainerItem was refused (ADDON_ACTION_FORBIDDEN, 23 November 2026).
+-- With the field nil, GetBagID reads the holder's ID, set through C.
 --
 -- The slot art is the template's own: the empty slot atlas the button draws
 -- into its icon when the slot is empty, and its normal texture.
@@ -54,7 +56,6 @@ local function CreateCell(slot, bag)
     local name = addon.Brand .. "BagItem" .. BagKey(bag) .. "_" .. slot
     local cell = CreateFrame("ItemButton", name, Holder(bag), "ContainerFrameItemButtonTemplate")
     cell:SetSize(Bags.CELL, Bags.CELL)
-    cell:SetBagID(bag)
     cell:SetID(slot)
     cell:HookScript("OnEnter", function(self)
         if Bags.Delete then Bags.Delete.Attach(self) end
@@ -118,7 +119,6 @@ local function Paint(cell, bag, slot)
     local quality = info and info.quality
     local link = info and info.hyperlink
 
-    cell:SetBagID(bag)
     cell:SetID(slot)
     if ClearItemButtonOverlay then ClearItemButtonOverlay(cell) end
     if cell.SetHasItem then cell:SetHasItem(texture) end
