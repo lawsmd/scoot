@@ -789,6 +789,7 @@ forever/actionbars/gamepadpage.lua [ExcludeLoadGameType standard]
 forever/minimap.lua
 forever/defaults.lua
 forever/startingpoints.lua
+forever/profilerecipe.lua
 forever/slash.lua
 # >>> CAMELOT-DEV-ONLY
 # Development tooling. docs/scripts/export-camelot.ps1 drops this block from

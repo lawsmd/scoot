@@ -62,9 +62,10 @@ end
 --------------------------------------------------------------------------------
 
 -- Blizzard's resize floor for a chat window is 250 by 120
--- (FloatingChatFrameTemplate's minResize); its ceiling 800 by 800.
+-- (FloatingChatFrameTemplate's minResize); its ceiling 800 by 800. The
+-- height's floor here is lower, for a window of a few lines.
 Style.WIDTH = { min = 250, max = 1200, step = 10, default = 430 }
-Style.HEIGHT = { min = 120, max = 800, step = 10, default = 170 }
+Style.HEIGHT = { min = 60, max = 800, step = 10, default = 170 }
 Style.SCALE = { min = 50, max = 200, step = 5, default = 100 }
 Style.FONT_SIZE = { min = 8, max = 24 }
 --- The key the Font row shows at stock: Arial Narrow, ChatFontNormal's own
