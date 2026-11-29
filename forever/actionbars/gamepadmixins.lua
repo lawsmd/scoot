@@ -1140,7 +1140,21 @@ end
 -- Blizzard's compact fold (PageUnit.lua, RefreshCompactLayout): the top,
 -- left and right anchors over the bottom one, or their own points back.
 -- The anchors hold secure buttons, so the move waits out a fight.
+--
+-- The shoulder targeting art is Camelot's to drop: the compact bar goes
+-- without it. It is art only, so it goes at once, by alpha, and the watcher
+-- in gamepad.lua keeps setting its atlas and its pressed state underneath.
+local SHOULDER_ART = {
+    "LeftShoulderBackground", "RightShoulderBackground",
+    "LeftShoulderIcon", "RightShoulderIcon",
+    "LeftShoulderHighlight", "RightShoulderHighlight",
+}
+
 function CamelotGamepadPageUnitMixin:SetCompact(compact)
+    for _, key in ipairs(SHOULDER_ART) do
+        local art = self[key]
+        if art then art:SetAlpha(compact and 0 or 1) end
+    end
     local function fold()
         for _, key in ipairs({ "top", "left", "right" }) do
             local anchor = anchorFrame(self, key)
