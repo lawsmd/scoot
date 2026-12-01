@@ -411,12 +411,68 @@ local function CreateDialogFrame()
             if f._onAccept then
                 f._onAccept(f._data, editText, selectedValue)
             end
+            -- A reload show reaches this button only when the secure one
+            -- below could not stand in (combat)
+            if f._reloads then ReloadUI() end
         end,
     })
     f._cancelBtn = Controls:CreateButton({
         parent = f, text = NO or "No", width = m.buttonMinWidth, height = buttonHeight,
         onClick = cancel,
     })
+
+    -- A show that reloads (options.reload) takes this accept: a secure
+    -- /reload macro, because ReloadUI() from addon code can be blocked
+    -- (ADDON_ACTION_BLOCKED on Reload(), Forever under the gamepad UI, 29
+    -- November 2026), the way the game menu's Log Out runs /logout. The show's
+    -- onAccept runs first, in PreClick, and must not reload itself. A
+    -- protected child makes the dialog protected in combat, so the button
+    -- joins the dialog only for a reload show out of combat, and leaves it on
+    -- hide and on entering combat; the plain accept stands in after that.
+    local reloadBtn
+    function f._detachReload()
+        if not (reloadBtn and reloadBtn._attached) or InCombatLockdown() then return end
+        reloadBtn:Hide()
+        reloadBtn:ClearAllPoints()
+        reloadBtn:SetParent(UIParent)
+        reloadBtn._attached = false
+        f._acceptBtn:Show()
+    end
+    function f._attachReload(label)
+        if InCombatLockdown() then return false end
+        if not reloadBtn then
+            reloadBtn = Controls:CreateButton({
+                parent = UIParent, text = label, width = m.buttonMinWidth, height = buttonHeight,
+                secureAction = { type = "macro", macrotext = "/reload" },
+            })
+            if not reloadBtn then return false end
+            reloadBtn:Hide()
+            reloadBtn:HookScript("PreClick", function()
+                if f._onAccept then f._onAccept(f._data) end
+            end)
+            reloadBtn:HookScript("PostClick", function()
+                f:Hide()
+                modalBackdrop:Hide()
+            end)
+        end
+        local accept = f._acceptBtn
+        local point, relativeTo, relativePoint, x, y = accept:GetPoint(1)
+        reloadBtn:SetParent(f)
+        reloadBtn:SetFrameStrata(f:GetFrameStrata())
+        reloadBtn:SetFrameLevel(accept:GetFrameLevel())
+        reloadBtn:SetText(label)
+        reloadBtn:SetSize(accept:GetSize())
+        reloadBtn:ClearAllPoints()
+        reloadBtn:SetPoint(point, relativeTo, relativePoint, x, y)
+        reloadBtn:Show()
+        reloadBtn._attached = true
+        accept:Hide()
+        return true
+    end
+    f:HookScript("OnHide", f._detachReload)
+    -- PLAYER_REGEN_DISABLED runs before the lockdown starts, the last moment
+    -- a protected frame can still be moved.
+    addon.Events.On("DialogReload", "PLAYER_REGEN_DISABLED", f._detachReload)
     -- More affirmative choices between the two, made the first time a show
     -- passes extraButtons (or altText, the one-entry form) and reused after.
     -- The X and Escape stay the cancel.
@@ -616,6 +672,13 @@ function Controls:ShowDialog(name, options)
         f._cancelBtn:Show()
     end
 
+    -- The secure accept for a reload show, in the plain one's place; any
+    -- other show puts the plain one back
+    f._reloads = options.reload and true or false
+    if not (f._reloads and f._attachReload(acceptText)) then
+        f._detachReload()
+    end
+
     -- Layout, top down: the message, then the list or the input under it;
     -- the buttons stand on the bottom padding and the height above closes
     -- the gaps
@@ -658,6 +721,7 @@ function Controls:ShowDialog(name, options)
             if f._onAccept then
                 f._onAccept(f._data, editText)
             end
+            if f._reloads then ReloadUI() end
         end)
         f._editBox:SetScript("OnEscapePressed", function()
             if not locked then

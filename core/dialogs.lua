@@ -37,6 +37,9 @@ function addon.Dialogs:Show(name, options)
             if options.onAccept then
                 options.onAccept(data, editText)
             end
+            -- A reload show's onAccept leaves the reload to the dialog
+            -- (ui/v2/controls/Dialog.lua)
+            if options.reload then ReloadUI() end
         end,
         OnCancel = function(self, data)
             if options.onCancel then

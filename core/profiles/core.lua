@@ -316,15 +316,16 @@ function Profiles:PromptReloadToProfile(layoutName, meta)
     end
     addon.Dialogs:Show(dialogName, {
         data = { layoutName = layoutName },
+        -- The dialog reloads after onAccept, from a secure /reload where it can
+        reload = true,
         onAccept = function()
-            -- Persist selection right before reloading (hardware-event-safe click).
+            -- Persist selection right before reloading.
             -- Do this here so Cancel doesn't accidentally make the choice "stick" for next reload.
             if addon and addon.db then
                 persistAceProfileKeyForChar(addon.db, layoutName)
             end
             LogReload("onAccept", { target = layoutName })
             persistEditModeActiveLayoutByName(layoutName)
-            ReloadUI()
         end,
         onCancel = function()
             -- Abandon: clear pending activation to avoid a surprise-reload on next load.

@@ -197,9 +197,7 @@ function Profiles:CheckForExternalDeletion()
             if addon and addon.Dialogs and addon.Dialogs.Show then
                 addon.Dialogs:Show("SCOOT_EXTERNAL_LAYOUT_DELETED", {
                     formatArgs = { currentProfile },
-                    onAccept = function()
-                        ReloadUI()
-                    end,
+                    reload = true,
                 })
             end
         end)
@@ -268,7 +266,7 @@ function Profiles:OnPlayerSpecChanged(opts)
 
     local specName = (GetSpecializationNameByID and GetSpecializationNameByID(specID)) or "unknown"
     -- ReloadUI() is protected unless triggered by a hardware event. Spec change events are not.
-    -- A one-click dialog prompts the user and performs ReloadUI() from the click handler.
+    -- A one-click dialog prompts the user and reloads from its click (a secure /reload).
     self:PromptReloadToProfile(targetProfile, { reason = "SpecChanged", specID = specID, specName = specName })
 end
 
